@@ -10,7 +10,7 @@ This index answers interviews using the implementation status of this repository
 | PostgreSQL connection | `pg` pool implemented; live Supabase verification unavailable |
 | Password hashing | bcrypt utility implemented |
 | Registration validation | Zod schema and middleware implemented |
-| Registration API | NOT IMPLEMENTED |
+| Registration API | Implemented |
 | Login/JWT/refresh/sessions | NOT IMPLEMENTED |
 
 ## Core questions
@@ -67,7 +67,6 @@ documented claim and revocation strategy.
 
 Do not present the following as completed:
 
-- [User Registration](05-user-registration.md)
 - [Login](06-login.md)
 - [JWT Access Token](07-jwt-access-token.md)
 - [Refresh Token](08-refresh-token.md)

@@ -1,6 +1,6 @@
 # Registration Validation
 
-**Status:** IMPLEMENTED. The registration API is NOT IMPLEMENTED.
+**Status:** IMPLEMENTED and used by `POST /api/auth/register`.
 
 The Zod schema is in
 [`backend/src/validation/registration.schema.js`](../../backend/src/validation/registration.schema.js).
@@ -30,7 +30,7 @@ and privilege values.
 sequenceDiagram
     participant C as HTTP Client
     participant V as Zod Middleware
-    participant R as Future Registration API
+    participant R as Registration API
     C->>V: Request body
     V->>V: Validate and normalize
     alt invalid
@@ -83,7 +83,7 @@ Tests are in
 The latest full backend run reported 33 tests passing, including schema and
 middleware cases.
 
-No Postman request exists because no registration API is mounted.
+Postman steps are documented in [User Registration](05-user-registration.md).
 
 ## Manual verification
 

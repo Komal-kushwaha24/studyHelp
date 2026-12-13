@@ -76,6 +76,25 @@ test("query failures hide database details", async () => {
   );
 });
 
+test("query preserves PostgreSQL unique violation code without details", async () => {
+  await assert.rejects(
+    query("INSERT INTO users VALUES ($1)", ["test@example.com"], {
+      async query() {
+        const error = new Error(
+          "duplicate key value violates unique constraint users_email_unique_idx",
+        );
+        error.code = "23505";
+        throw error;
+      },
+    }),
+    (error) =>
+      error instanceof Error &&
+      error.message === "Database query failed." &&
+      error.code === "23505" &&
+      !error.message.includes("users_email_unique_idx"),
+  );
+});
+
 test("database pool creation rejects an empty connection string", () => {
   assert.throws(
     () => createPostgresPool(""),
@@ -85,7 +104,7 @@ test("database pool creation rejects an empty connection string", () => {
 
 test("missing DATABASE_URL returns a credential-safe pool error", () => {
   assert.throws(
-    () => getPostgresPool(),
+    () => getPostgresPool(null),
     (error) => error.message === "DATABASE_URL is not configured.",
   );
 });
@@ -104,7 +123,8 @@ test("database pool enables certificate verification", async () => {
   const pool = createPostgresPool("postgresql://test:test@localhost:5432/test");
 
   try {
-    assert.deepEqual(pool.options.ssl, { rejectUnauthorized: true });
+    assert.equal(pool.options.ssl.rejectUnauthorized, true);
+    assert.equal(typeof pool.options.ssl.ca, "string");
   } finally {
     await pool.end();
   }

@@ -1,6 +1,6 @@
 # Password Hashing
 
-**Status:** IMPLEMENTED. Registration and login APIs are NOT IMPLEMENTED.
+**Status:** IMPLEMENTED. Login API is NOT IMPLEMENTED.
 
 The reusable password utility is in
 [`backend/src/utils/password.js`](../../backend/src/utils/password.js).

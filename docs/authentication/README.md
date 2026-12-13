@@ -12,7 +12,7 @@ this repository.
 | PostgreSQL connection | Implemented locally; live Supabase connection not verified |
 | Password hashing utility | Implemented |
 | Registration input validation | Implemented |
-| User registration API | NOT IMPLEMENTED |
+| User registration API | Implemented |
 | Login | NOT IMPLEMENTED |
 | JWT access tokens | NOT IMPLEMENTED |
 | Refresh tokens and rotation endpoints | NOT IMPLEMENTED |
@@ -27,8 +27,8 @@ this repository.
    byte limits, and tests.
 3. [Registration Validation](03-registration-validation.md) - Zod schema,
    normalization, strict fields, middleware, and tests.
-4. [User Registration](05-user-registration.md) - future feature specification
-   and current NOT IMPLEMENTED status.
+4. [User Registration](05-user-registration.md) - implemented registration API,
+   validation, hashing, duplicate handling, and testing.
 6. [Login](06-login.md) - future feature specification and current
    NOT IMPLEMENTED status.
 7. [JWT Access Token](07-jwt-access-token.md) - future access-token design and

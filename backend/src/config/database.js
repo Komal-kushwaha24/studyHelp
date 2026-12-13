@@ -1,6 +1,6 @@
 import "./env.js";
 import pg from "pg";
-
+import { readFileSync } from "node:fs";
 const { Pool } = pg;
 
 /**
@@ -18,11 +18,16 @@ export function createPostgresPool(connectionString) {
     throw new Error("DATABASE_URL is not configured.");
   }
 
-  const poolConfig = {
-    connectionString: connectionString.trim(),
-    ssl: { rejectUnauthorized: true },
-  };
-
+const poolConfig = {
+  connectionString: connectionString.trim(),
+  ssl: {
+    ca: readFileSync(
+      new URL("../../prod-ca-2021.crt", import.meta.url),
+      "utf8"
+    ),
+    rejectUnauthorized: true,
+  },
+};
   return new Pool(poolConfig);
 }
 
@@ -45,12 +50,12 @@ if (pool) {
  * @returns {InstanceType<typeof Pool>} PostgreSQL connection pool.
  * @throws {Error} If DATABASE_URL is missing.
  */
-export function getPostgresPool() {
-  if (!pool) {
+export function getPostgresPool(activePool = pool) {
+  if (!activePool) {
     throw new Error("DATABASE_URL is not configured.");
   }
 
-  return pool;
+  return activePool;
 }
 
 /**
@@ -67,8 +72,16 @@ export async function query(text, params = [], activePool) {
     const poolToUse = activePool ?? getPostgresPool();
     const result = await poolToUse.query(text, params);
     return result.rows;
-  } catch {
-    throw new Error("Database query failed.");
+  } catch (error) {
+    const safeError = new Error("Database query failed.");
+
+    // Preserve only the PostgreSQL/driver code needed for safe error mapping.
+    // Raw database messages, SQL text, and credentials are never forwarded.
+    if (typeof error?.code === "string") {
+      safeError.code = error.code;
+    }
+
+    throw safeError;
   }
 }
 

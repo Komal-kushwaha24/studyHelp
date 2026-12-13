@@ -39,7 +39,7 @@ See [Registration Validation](03-registration-validation.md).
 
 ## Future credential security
 
-Registration and login are not implemented. Future work must:
+Login is not implemented. Future authentication work must:
 
 - Store only bcrypt password hashes.
 - Store only refresh-token hashes.
