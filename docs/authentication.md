@@ -1,11 +1,20 @@
 # StudyHelp Custom Authentication Database Foundation
 
-> Status: **NOT IMPLEMENTED**
+> Documentation migration notice:
+> The maintained feature documentation is now split under
+> [`docs/authentication/`](authentication/README.md). This original file is
+> retained for compatibility and historical content. Use the feature directory
+> as the primary index and do not infer that every section describes completed
+> application behavior.
+
+> Status: **MIXED IMPLEMENTATION**
 >
-> This document describes the database foundation only. Registration, login,
-> logout, JWT creation or verification, password hashing, authentication
-> middleware, frontend authentication, refresh endpoints, and Supabase Auth
-> are all explicitly not implemented.
+> The database migration is prepared but execution is not verified. The bcrypt
+> password utility and Zod registration validation modules are implemented.
+> The PostgreSQL pool is implemented locally but live Supabase connectivity is
+> not verified. Registration and login APIs, JWTs, refresh-token endpoints,
+> session APIs, authentication middleware, and Supabase Auth remain
+> NOT IMPLEMENTED.
 
 ## Why authentication needs separate entities
 
@@ -27,13 +36,15 @@ authenticated-user policies are created for these tables because custom
 authentication credentials and token lifecycle operations belong to the trusted
 backend, not direct browser/PostgREST access.
 
-This repository does not currently establish a runtime database connection:
-the Supabase JavaScript package is installed and placeholders exist for
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, but application code does not
-call Supabase yet. A future trusted backend connection can use the Supabase
-service role or a dedicated server-side PostgreSQL role. Supabase service-role
-credentials and direct privileged PostgreSQL credentials must never be exposed
-to the React frontend or Vite environment variables.
+The backend now has a reusable PostgreSQL connection pool in
+`backend/src/config/database.js`. It uses the `pg` package and reads
+`DATABASE_URL`; application code does not currently query this connection
+outside the database health-check utility. Supabase `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` are separate REST-service settings and are not
+required by the direct PostgreSQL pool.
+
+Database credentials and direct PostgreSQL privileges must never be exposed to
+the React frontend or Vite environment variables.
 
 RLS is not a restriction on privileged roles. Supabase service-role access and
 PostgreSQL table-owning/database superuser roles can bypass RLS by default.
@@ -43,13 +54,13 @@ the custom session and controlling writes. With no policies, the default deny
 behavior for normal browser-facing roles applies to these tables, but RLS is not
 a substitute for keeping backend credentials secret.
 
-## Supabase setup: later, not now
+## Supabase setup
 
-No Supabase project or database connection exists in this repository. The
+A Supabase project may now provide a PostgreSQL connection string. The
 current migration is designed for a fresh Supabase PostgreSQL database and has
 not been applied locally or remotely.
 
-Later, after a Supabase project is created:
+To connect the backend later:
 
 1. Create a Supabase project in the Supabase dashboard.
 2. Open the project and copy only the project values needed by the backend.
@@ -88,6 +99,13 @@ code, browser requests, or source control.
 Database configuration and authentication implementation remain separate:
 environment variables and database connection setup belong in backend
 configuration later, while this migration only defines schema objects.
+
+## PostgreSQL connection setup
+
+Database connection setup belongs in the existing project setup documentation
+rather than in a standalone authentication concept document. See
+[Project setup](setup.md#postgresql-database-connection) for `pg`, `DATABASE_URL`,
+TLS, direct versus pooled connections, health-check, and troubleshooting details.
 
 ## Users
 
