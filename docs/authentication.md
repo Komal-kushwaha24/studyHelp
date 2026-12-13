@@ -10,11 +10,11 @@
 > Status: **MIXED IMPLEMENTATION**
 >
 > The database migration is prepared but execution is not verified. The bcrypt
-> password utility and Zod registration validation modules are implemented.
-> The PostgreSQL pool is implemented locally but live Supabase connectivity is
-> not verified. Registration and login APIs, JWTs, refresh-token endpoints,
-> session APIs, authentication middleware, and Supabase Auth remain
-> NOT IMPLEMENTED.
+> password utility, Zod validation modules, user registration API, and user
+> login API (`POST /api/auth/login`) are implemented. The PostgreSQL pool and
+> transaction helper are implemented locally, while live Supabase connectivity is
+> not verified. Refresh-token rotation endpoints, logout, session revocation,
+> authentication middleware, and Supabase Auth remain NOT IMPLEMENTED.
 
 ## Why authentication needs separate entities
 
@@ -105,7 +105,8 @@ configuration later, while this migration only defines schema objects.
 Database connection setup belongs in the existing project setup documentation
 rather than in a standalone authentication concept document. See
 [Project setup](setup.md#postgresql-database-connection) for `pg`, `DATABASE_URL`,
-TLS, direct versus pooled connections, health-check, and troubleshooting details.
+TLS, direct versus pooled connections, and health-check details, and see
+[Troubleshooting](troubleshooting.md) for documented issues and resolutions.
 
 ## Users
 
@@ -281,7 +282,7 @@ table also makes cascade revocation and indexed cleanup possible.
 
 ## Password hashing
 
-> Status: **UTILITY IMPLEMENTED; REGISTRATION AND LOGIN NOT IMPLEMENTED**
+> Status: **UTILITY IMPLEMENTED; LOGIN NOT IMPLEMENTED**
 
 The backend password utility is at
 `backend/src/utils/password.js`. It exports `hashPassword(password)` and
@@ -440,7 +441,7 @@ but this utility does not implement either handler.
 
 ## Registration input validation
 
-> Status: **VALIDATION IMPLEMENTED; REGISTRATION API NOT IMPLEMENTED**
+> Status: **VALIDATION AND REGISTRATION API IMPLEMENTED**
 
 Registration request validation is implemented with Zod in
 `backend/src/validation/registration.schema.js`. It does not query PostgreSQL,

@@ -11,7 +11,8 @@ This index answers interviews using the implementation status of this repository
 | Password hashing | bcrypt utility implemented |
 | Registration validation | Zod schema and middleware implemented |
 | Registration API | Implemented |
-| Login/JWT/refresh/sessions | NOT IMPLEMENTED |
+| Login API | Implemented (`POST /api/auth/login`) |
+| Refresh/logout/auth middleware | NOT IMPLEMENTED |
 
 ## Core questions
 
@@ -67,8 +68,12 @@ documented claim and revocation strategy.
 
 Do not present the following as completed:
 
-- [Login](06-login.md)
-- [JWT Access Token](07-jwt-access-token.md)
-- [Refresh Token](08-refresh-token.md)
-- [Session Management](09-session-management.md)
+- [JWT Access Token](07-jwt-access-token.md) (verification middleware not implemented; access tokens are issued by [User Login](06-user-login.md))
+- [Refresh Token](08-refresh-token.md) (refresh/rotation endpoint not implemented; initial token issuance is implemented in [User Login](06-user-login.md))
+- [Session Management](09-session-management.md) (logout/revocation APIs not implemented; initial session creation is implemented in [User Login](06-user-login.md))
 - [Authentication Middleware](10-authentication-middleware.md)
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for
+documented project issues, root causes, and resolutions.

@@ -113,3 +113,8 @@ Values are normalized and a unique expression index uses `lower(email)`.
 
 **Does RLS replace backend authorization?**  
 No. RLS may reduce direct PostgREST access, but privileged roles can bypass RLS.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented database or authentication issues.

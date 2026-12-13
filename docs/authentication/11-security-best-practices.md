@@ -62,3 +62,8 @@ require explicit credential and authorization control.
 database controls.
 
 **Why generic login errors?** They reduce account enumeration risk.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented security or authentication issues.

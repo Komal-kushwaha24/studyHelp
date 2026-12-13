@@ -69,3 +69,8 @@ independent lifecycle and replacement history.
 
 **How does reuse detection work?** A future implementation would detect a
 previously consumed or revoked token and revoke affected state.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented token or authentication issues.

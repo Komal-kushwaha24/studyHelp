@@ -82,3 +82,8 @@ work factor without changing hashing code.
 
 **Why not password.length?** Character count does not measure bcrypt's UTF-8
 byte limit.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented password-hashing or authentication issues.

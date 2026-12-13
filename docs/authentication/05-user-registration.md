@@ -221,15 +221,11 @@ In Postman:
 5. Repeat with the same email and verify HTTP `409`.
 6. Send an invalid email or password and verify HTTP `400`.
 
-## Implementation problem resolved
+## Troubleshooting
 
-The original PostgreSQL query wrapper caught every database error and replaced
-it with `"Database query failed."`. That prevented the controller/error handler
-from identifying PostgreSQL code `23505`.
-
-The wrapper now preserves only a string database code on a new generic error.
-Raw database messages, SQL text, credentials, and connection details are not
-copied. The centralized handler maps `23505` to HTTP 409.
+See [StudyHelp Troubleshooting](../troubleshooting.md#auth-reg-001-database-error-wrapper-masked-postgresql-unique-violation-code-23505)
+for technical issues encountered and resolved during user registration
+development (including PostgreSQL unique-violation code `23505` handling).
 
 ## Key learning points
 

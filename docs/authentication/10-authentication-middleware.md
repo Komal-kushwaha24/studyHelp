@@ -62,3 +62,8 @@ validate registration fields.
 
 **How is authentication different from authorization?** Authentication
 establishes identity; authorization determines permitted actions.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented middleware or authentication issues.

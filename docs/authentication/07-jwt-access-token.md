@@ -60,3 +60,8 @@ No Postman steps are available because protected APIs do not exist.
 
 **What must JWT verification validate?** Signature and relevant claim/lifetime
 constraints, according to the final application policy.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented token or authentication issues.

@@ -102,3 +102,8 @@ being supplied by a client.
 
 **Why separate middleware and business logic?** Validation reusable across
 endpoints, while future controllers own database and authentication decisions.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented validation or registration issues.

@@ -13,10 +13,10 @@ this repository.
 | Password hashing utility | Implemented |
 | Registration input validation | Implemented |
 | User registration API | Implemented |
-| Login | NOT IMPLEMENTED |
-| JWT access tokens | NOT IMPLEMENTED |
-| Refresh tokens and rotation endpoints | NOT IMPLEMENTED |
-| Session management | NOT IMPLEMENTED |
+| Login | Implemented (`POST /api/auth/login`) |
+| JWT access tokens | Issued on login; verification middleware NOT IMPLEMENTED |
+| Refresh tokens and rotation endpoints | Issued on login; refresh endpoint NOT IMPLEMENTED |
+| Session management | Created on login; revocation/logout NOT IMPLEMENTED |
 | Authentication middleware | NOT IMPLEMENTED |
 
 ## Documentation map
@@ -29,20 +29,22 @@ this repository.
    normalization, strict fields, middleware, and tests.
 4. [User Registration](05-user-registration.md) - implemented registration API,
    validation, hashing, duplicate handling, and testing.
-6. [Login](06-login.md) - future feature specification and current
-   NOT IMPLEMENTED status.
-7. [JWT Access Token](07-jwt-access-token.md) - future access-token design and
-   current NOT IMPLEMENTED status.
+5. [User Login](06-user-login.md) - implemented login API, transactional session
+   and refresh-token creation, 15-minute JWT access token, and HttpOnly cookie.
+7. [JWT Access Token](07-jwt-access-token.md) - future access-token verification design and
+   current middleware NOT IMPLEMENTED status.
 8. [Refresh Token](08-refresh-token.md) - future rotation flow and current
-   NOT IMPLEMENTED status.
+   refresh endpoint NOT IMPLEMENTED status.
 9. [Session Management](09-session-management.md) - future session lifecycle
-   and current NOT IMPLEMENTED status.
+   and logout/revocation NOT IMPLEMENTED status.
 10. [Authentication Middleware](10-authentication-middleware.md) - future
     middleware behavior and current NOT IMPLEMENTED status.
 11. [Security Best Practices](11-security-best-practices.md) - principles
     applicable to the implemented and future components.
 12. [Interview Preparation](12-interview-preparation.md) - interview questions
     grounded in the current repository.
+13. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
+    central troubleshooting log.
 
 ## Architecture overview
 
@@ -65,3 +67,9 @@ The original [authentication.md](../authentication.md) remains in place during
 the documentation migration. It contains the transferred historical details.
 It should not be treated as a second source of truth after the split documents
 are verified.
+
+## Troubleshooting
+
+For technical issues, root causes, and fixes encountered during authentication
+and project development, see the central
+[Troubleshooting Documentation](../troubleshooting.md).

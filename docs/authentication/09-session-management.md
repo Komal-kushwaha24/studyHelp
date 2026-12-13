@@ -60,3 +60,8 @@ contexts and supports per-device revocation.
 
 **What is the relationship with refresh tokens?** A refresh token belongs to
 one session and future rotation remains within that session.
+
+## Troubleshooting
+
+See [Central Troubleshooting Documentation](../troubleshooting.md) for any
+documented session or authentication issues.
