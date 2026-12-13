@@ -261,6 +261,165 @@ Storing these fields in `sessions` would require arrays or JSON and would not
 make chain/reuse state as explicit or queryable. Keeping tokens in a separate
 table also makes cascade revocation and indexed cleanup possible.
 
+## Password hashing
+
+> Status: **UTILITY IMPLEMENTED; REGISTRATION AND LOGIN NOT IMPLEMENTED**
+
+The backend password utility is at
+`backend/src/utils/password.js`. It exports `hashPassword(password)` and
+`verifyPassword(password, passwordHash)`.
+
+### bcrypt
+
+bcrypt is a password-hashing algorithm designed to be deliberately expensive.
+Hashing is not encryption: encryption can be reversed with a key, while a
+password hash is designed for one-way verification.
+
+bcrypt automatically generates a cryptographically random salt for every new
+hash. The salt is stored as part of the resulting bcrypt string. Passwords that
+are identical therefore produce different hashes. During verification, bcrypt
+reads the salt and cost embedded in the stored hash and recalculates it using
+the supplied password.
+
+The utility uses asynchronous bcrypt methods:
+
+- `bcrypt.hash(password, cost)` creates the salted hash.
+- `bcrypt.compare(password, passwordHash)` verifies a password against a hash.
+
+It never logs passwords or hashes and never stores plaintext passwords.
+
+### Cost factor
+
+The bcrypt cost factor controls the work required for hashing and verification.
+The utility reads `BCRYPT_COST` from the backend environment.
+
+```dotenv
+BCRYPT_COST=12
+```
+
+The default is `12` when the variable is missing or empty. The accepted range
+is an integer from `4` through `31`; invalid configuration produces a generic
+configuration error rather than logging the password or configuration secret.
+Higher costs are more resistant to guessing attacks, but increase CPU time and
+latency. Cost `12` is a conservative development default, but production
+environments should benchmark it against real server capacity.
+
+### Password length
+
+bcrypt limits input to 72 UTF-8 bytes, not 72 characters. The utility uses
+`Buffer.byteLength(password, "utf8")` and rejects values over 72 bytes without
+truncating them.
+
+For example, one emoji or many non-ASCII characters can consume more bytes than
+there are JavaScript characters. Silently truncating such input would allow
+different passwords with the same first 72 bytes to appear identical.
+Application password policy will be implemented later; this utility deliberately
+keeps the physical bcrypt limit visible and rejects oversized input.
+
+The utility does not implement custom pre-hashing or ordinary SHA-256 password
+storage. It relies only on bcrypt's built-in salt and hashing behavior.
+
+### Utility behavior
+
+`hashPassword`:
+
+1. Requires a string password.
+2. Rejects an empty password.
+3. Measures its UTF-8 byte length.
+4. Rejects input longer than 72 bytes.
+5. Reads and validates `BCRYPT_COST`, defaulting to `12`.
+6. Generates a random bcrypt salt and returns the hash asynchronously.
+
+`verifyPassword`:
+
+1. Requires string password and password-hash arguments.
+2. Applies the same password-length validation.
+3. Returns `false` for an empty or malformed stored hash.
+4. Uses `bcrypt.compare()` asynchronously.
+5. Returns `true` or `false` without exposing the stored hash.
+
+Invalid bcrypt comparisons are converted to `false`. Other argument errors use
+safe `TypeError` or `RangeError` messages and do not include passwords or stored
+hashes.
+
+### Password utility tests
+
+The backend uses Node.js built-in `node:test`. The test command is:
+
+```sh
+cd backend
+npm test
+```
+
+The tests cover:
+
+- bcrypt hash generation;
+- correct and incorrect password verification;
+- different salts for identical passwords;
+- empty and invalid input types;
+- passwords over 72 UTF-8 bytes;
+- Unicode byte-length behavior;
+- malformed stored hashes;
+- configurable cost;
+- default cost `12`.
+
+The tests were executed locally and all 12 tests passed. No PostgreSQL,
+Supabase, or authentication API was involved.
+
+### Manual verification
+
+The utility can be checked from the backend directory with Node's ES module
+loader:
+
+```sh
+cd backend
+node --input-type=module -e "import { hashPassword, verifyPassword } from './src/utils/password.js'; const h = await hashPassword('test-password'); console.log(await verifyPassword('test-password', h));"
+```
+
+This command prints `true`. It uses only test text and does not create a user,
+database row, session, API, or token.
+
+### Password hashing placement interview questions
+
+#### What is the difference between hashing and encryption?
+
+Encryption is reversible with the appropriate key. Password hashing is intended
+to be one-way. An application verifies a password by hashing the supplied value
+with the stored salt/configuration and comparing the result.
+
+#### What does bcrypt add that ordinary SHA-256 does not?
+
+bcrypt includes adaptive cost and built-in salt support, and is deliberately
+slow. A high cost makes brute-force guessing more expensive. Ordinary SHA-256
+is fast and would need additional, carefully reviewed password-specific design;
+StudyHelp does not use it for passwords.
+
+#### Why generate a different salt for each password hash?
+
+The salt makes identical passwords produce different hash strings. It also
+prevents a password dictionary or precomputed table from covering every account
+at once. The salt is not secret and is normally embedded in bcrypt's hash.
+
+#### Why make the bcrypt cost configurable?
+
+Server CPU and latency requirements vary. Configuration allows the cost to be
+selected and tuned without changing utility code. The default of `12` is a
+reasonable starting point, but it should be benchmarked before production use.
+
+#### How does 72-byte bcrypt truncation differ from character limits?
+
+bcrypt consumes a maximum of 72 input bytes. A 72-character password in
+JavaScript may contain Unicode characters that require more than 72 UTF-8 bytes.
+This utility rejects over-limit passwords instead of silently truncating,
+because truncation could make distinct passwords equivalent.
+
+#### Why use asynchronous bcrypt methods?
+
+Password hashing and verification are CPU-intensive. The asynchronous methods
+allow Node.js application code to use normal promise-based control flow. Future
+registration and login handlers would use these methods after API validation,
+but this utility does not implement either handler.
+
 ## Support for future authentication behavior
 
 The database is structured to support, but does not implement:
