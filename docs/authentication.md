@@ -420,6 +420,132 @@ allow Node.js application code to use normal promise-based control flow. Future
 registration and login handlers would use these methods after API validation,
 but this utility does not implement either handler.
 
+## Registration input validation
+
+> Status: **VALIDATION IMPLEMENTED; REGISTRATION API NOT IMPLEMENTED**
+
+Registration request validation is implemented with Zod in
+`backend/src/validation/registration.schema.js`. It does not query PostgreSQL,
+create a user, hash or store a password, or create a registration endpoint.
+Server-side validation is required because browser validation is advisory:
+HTTP clients can send arbitrary fields and bypass frontend code.
+
+### Registration fields
+
+- `name`: string, trimmed, required, and limited to 100 characters.
+- `email`: string, trimmed, lower-case, required, valid email format, and limited
+  to 254 characters.
+- `password`: string, required, between 12 and 72 characters, and no more than
+  72 UTF-8 bytes. It is not trimmed or transformed.
+
+The password policy is consistent with the bcrypt utility: it rejects passwords
+over bcrypt's 72-byte input limit rather than silently truncating them. Character
+limits cannot replace a UTF-8 byte check because Unicode text may require more
+than one byte per character.
+
+The schema uses `.strict()`, which rejects unexpected fields. This prevents a
+client from supplying its own `id`, `passwordHash`, `role`, `isAdmin`,
+`createdAt`, or other privileged/database-managed values. Such fields must be
+generated or authorized only by trusted server logic in future features.
+
+Name and email normalization is intentional. Trimming names removes accidental
+outer whitespace. Lower-casing emails makes future account lookup and uniqueness
+consistent with the database's case-insensitive email design.
+
+### Reusable validation middleware
+
+`backend/src/middleware/validate.js` exports `validateRequest(schema, source)`,
+a reusable Express middleware factory. It validates `req.body` by default and
+can reuse `params` or `query` when given explicitly.
+
+Validation and business logic are separate:
+
+- Zod validates input shape and format.
+- Middleware replaces the request property with normalized Zod output.
+- Future controllers/services remain responsible for database or authentication
+  behavior.
+- Unexpected exceptions are passed to centralized Express error handling rather
+  than converted into validation responses.
+
+A validation failure returns HTTP 400:
+
+```json
+{
+  "success": false,
+  "message": "Validation failed",
+  "errors": [
+    {
+      "field": "email",
+      "message": "Invalid email address"
+    }
+  ]
+}
+```
+
+The response describes fields and validation rules. It does not include
+submitted passwords, stored hashes, stack traces, or internal implementation
+details.
+
+### Registration validation tests
+
+The backend test suite uses Node.js built-in `node:test`.
+
+```sh
+cd backend
+npm test
+```
+
+The suite covers valid registration data, missing and empty names, name
+trimming, email validation and normalization, empty and short passwords,
+72-byte and Unicode password limits, invalid types, unexpected fields, and
+middleware success/failure responses.
+
+The test suite was executed locally after implementation. Password utility and
+registration validation tests pass.
+
+### Registration validation manual check
+
+The schema can be exercised without starting an API or database:
+
+```sh
+cd backend
+node --input-type=module -e "import { registrationSchema } from './src/validation/registration.schema.js'; console.log(registrationSchema.safeParse({name:' John Doe ',email:' JOHN@Example.COM ',password:'StrongPassword123'}).data)"
+```
+
+This example prints normalized name and email values using test data only.
+
+### Registration validation placement interview questions
+
+#### Why validate on the server if the frontend already validates?
+
+Frontend validation improves user experience, but clients are untrusted.
+Callers can bypass browser code, use alternate HTTP clients, or modify submitted
+fields. Server validation establishes a trustworthy boundary and protects future
+database and business logic.
+
+#### Why normalize email addresses?
+
+Consistent lowercase and trimmed email values make account lookup deterministic
+and align with the database's case-insensitive uniqueness design.
+
+#### Why reject unexpected fields?
+
+Permissive object schemas would allow clients to submit fields such as
+`passwordHash`, `role`, `isAdmin`, or `createdAt`. The server must assign identity
+and privilege fields rather than trust them from a request.
+
+#### Why keep validation separate from controllers?
+
+Validation middleware is reusable and handles input shape and normalization.
+Controllers/services handle business decisions, database work, and authentication
+behavior. This separation keeps testing and error handling clearer.
+
+#### How should password byte length be checked?
+
+Use `Buffer.byteLength(password, "utf8")`, not `password.length`, because bcrypt
+limits input to 72 bytes. Unicode characters can require multiple bytes, and Zod
+rejects over-limit input instead of truncating it.
+
 ## Support for future authentication behavior
 
 The database is structured to support, but does not implement:
