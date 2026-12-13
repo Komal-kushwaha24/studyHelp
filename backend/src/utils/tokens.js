@@ -1,0 +1,101 @@
+import crypto from "node:crypto";
+import jwt from "jsonwebtoken";
+
+export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
+export const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const REFRESH_COOKIE_NAME = "refreshToken";
+
+const REFRESH_TOKEN_BYTE_LENGTH = 32;
+
+function getJwtSecret(secret) {
+  const resolved = secret ?? process.env.JWT_SECRET;
+  if (typeof resolved !== "string" || resolved.trim() === "") {
+    throw new Error("JWT_SECRET is not configured.");
+  }
+
+  return resolved;
+}
+
+/**
+ * Sign a short-lived JWT access token bound to a user and session.
+ *
+ * Protected endpoints verify both the JWT signature/claims and that the
+ * referenced session remains active in PostgreSQL.
+ *
+ * @param {{userId: string, sessionId: string}} claims
+ * @param {{secret?: string}} [options]
+ * @returns {string} Signed JWT access token.
+ */
+export function signAccessToken({ userId, sessionId }, { secret } = {}) {
+  if (typeof userId !== "string" || userId.trim() === "") {
+    throw new TypeError("userId must be a non-empty string.");
+  }
+
+  if (typeof sessionId !== "string" || sessionId.trim() === "") {
+    throw new TypeError("sessionId must be a non-empty string.");
+  }
+
+  const signingSecret = getJwtSecret(secret);
+
+  return jwt.sign(
+    {
+      sub: userId,
+      sid: sessionId,
+    },
+    signingSecret,
+    {
+      algorithm: "HS256",
+      expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+    },
+  );
+}
+
+/**
+ * Generate a cryptographically random opaque refresh token.
+ *
+ * @returns {string} High-entropy hex refresh token string.
+ */
+export function generateRefreshToken() {
+  return crypto.randomBytes(REFRESH_TOKEN_BYTE_LENGTH).toString("hex");
+}
+
+/**
+ * Hash a raw refresh token with SHA-256 before database storage or lookup.
+ *
+ * Refresh tokens already have 256 bits of random entropy and require fast
+ * deterministic lookup by unique hash index, unlike low-entropy passwords.
+ *
+ * @param {string} rawToken
+ * @returns {string} Hex-encoded SHA-256 digest.
+ */
+export function hashRefreshToken(rawToken) {
+  if (typeof rawToken !== "string") {
+    throw new TypeError("Refresh token must be a string.");
+  }
+
+  if (rawToken.length === 0) {
+    throw new RangeError("Refresh token must not be empty.");
+  }
+
+  return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
+}
+
+/**
+ * Build cookie options for delivering the refresh token as an HttpOnly cookie.
+ *
+ * @param {boolean} [isProduction]
+ * @returns {import("express").CookieOptions}
+ */
+export function getRefreshCookieOptions(
+  isProduction = process.env.NODE_ENV === "production",
+) {
+  return {
+    httpOnly: true,
+    secure: Boolean(isProduction),
+    sameSite: "lax",
+    path: "/api/auth",
+    maxAge: REFRESH_TOKEN_TTL_MS,
+  };
+}
+

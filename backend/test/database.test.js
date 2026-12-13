@@ -7,6 +7,7 @@ import {
   createPostgresPool,
   getPostgresPool,
   query,
+  withTransaction,
 } from "../src/config/database.js";
 
 test("database health check accepts SELECT 1 response", async () => {
@@ -128,4 +129,98 @@ test("database pool enables certificate verification", async () => {
   } finally {
     await pool.end();
   }
+});
+
+test("withTransaction commits on success and releases client", async () => {
+  const executed = [];
+  let released = false;
+
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql, params) {
+          executed.push({ sql, params });
+          if (sql.startsWith("INSERT")) {
+            return { rows: [{ id: "row-1" }] };
+          }
+          return { rows: [] };
+        },
+        release() {
+          released = true;
+        },
+      };
+    },
+  };
+
+  const result = await withTransaction(async (txQuery) => {
+    const rows = await txQuery("INSERT INTO sessions VALUES ($1)", ["u1"]);
+    return rows[0];
+  }, fakePool);
+
+  assert.deepEqual(result, { id: "row-1" });
+  assert.equal(released, true);
+  assert.deepEqual(
+    executed.map((entry) => entry.sql),
+    ["BEGIN", "INSERT INTO sessions VALUES ($1)", "COMMIT"],
+  );
+});
+
+test("withTransaction rolls back, hides raw DB details, and releases client on error", async () => {
+  const executed = [];
+  let released = false;
+
+  const fakePool = {
+    async connect() {
+      return {
+        async query(sql) {
+          executed.push(sql);
+          if (sql.startsWith("INSERT INTO refresh_tokens")) {
+            const error = new Error("secret postgres://user:pw@host error");
+            error.code = "23503";
+            throw error;
+          }
+          return { rows: [] };
+        },
+        release() {
+          released = true;
+        },
+      };
+    },
+  };
+
+  await assert.rejects(
+    withTransaction(async (txQuery) => {
+      await txQuery("INSERT INTO sessions VALUES ($1)", ["u1"]);
+      await txQuery("INSERT INTO refresh_tokens VALUES ($1)", ["s1"]);
+    }, fakePool),
+    (error) =>
+      error instanceof Error &&
+      error.message === "Database query failed." &&
+      error.code === "23503" &&
+      !error.message.includes("secret postgres"),
+  );
+
+  assert.equal(released, true);
+  assert.deepEqual(executed, [
+    "BEGIN",
+    "INSERT INTO sessions VALUES ($1)",
+    "INSERT INTO refresh_tokens VALUES ($1)",
+    "ROLLBACK",
+  ]);
+});
+
+test("withTransaction hides connection errors safely", async () => {
+  const fakePool = {
+    async connect() {
+      throw new Error("postgres://user:secret@host:5432/db");
+    },
+  };
+
+  await assert.rejects(
+    withTransaction(async () => {}, fakePool),
+    (error) =>
+      error instanceof Error &&
+      error.message === "Database connection failed." &&
+      !error.message.includes("secret"),
+  );
 });

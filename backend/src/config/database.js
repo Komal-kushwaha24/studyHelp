@@ -86,6 +86,73 @@ export async function query(text, params = [], activePool) {
 }
 
 /**
+ * Execute multiple SQL queries inside a single atomic PostgreSQL transaction.
+ *
+ * @template T
+ * @param {(txQuery: (text: string, params?: unknown[]) => Promise<unknown[]>) => Promise<T>} callback
+ * @param {InstanceType<typeof Pool> | {connect: Function}} [activePool]
+ * @returns {Promise<T>} Value returned by the transaction callback.
+ * @throws {Error} A credential-safe database error.
+ */
+export async function withTransaction(callback, activePool) {
+  if (typeof callback !== "function") {
+    throw new TypeError("Transaction callback must be a function.");
+  }
+
+  const poolToUse = activePool ?? getPostgresPool();
+  let client;
+
+  try {
+    client = await poolToUse.connect();
+  } catch (error) {
+    const safeError = new Error("Database connection failed.");
+    if (typeof error?.code === "string") {
+      safeError.code = error.code;
+    }
+    throw safeError;
+  }
+
+  try {
+    await client.query("BEGIN");
+
+    const txQuery = async (text, params = []) => {
+      try {
+        const result = await client.query(text, params);
+        return result.rows;
+      } catch (error) {
+        const safeError = new Error("Database query failed.");
+        if (typeof error?.code === "string") {
+          safeError.code = error.code;
+        }
+        throw safeError;
+      }
+    };
+
+    const result = await callback(txQuery);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Preserve the original failure rather than masking it with a rollback error.
+    }
+
+    if (error instanceof Error && error.message === "Database query failed.") {
+      throw error;
+    }
+
+    const safeError = new Error("Database transaction failed.");
+    if (typeof error?.code === "string") {
+      safeError.code = error.code;
+    }
+    throw safeError;
+  } finally {
+    client.release();
+  }
+}
+
+/**
  * Verify PostgreSQL connectivity without exposing connection details.
  *
  * @param {InstanceType<typeof Pool> | {query: Function}} [activePool]
