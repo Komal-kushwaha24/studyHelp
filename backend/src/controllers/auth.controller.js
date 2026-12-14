@@ -444,3 +444,52 @@ export function createLogoutController({
 }
 
 export const logout = createLogoutController();
+
+/**
+ * Create the Express handler for GET /api/auth/me.
+ * Reads the verified user ID from req.user.id (set by authenticate middleware)
+ * and returns only public profile fields from PostgreSQL.
+ */
+export function createGetMeController({ executeQuery = query } = {}) {
+  return async function getMe(req, res, next) {
+    try {
+      const userId = req.user?.id;
+      if (typeof userId !== "string" || userId.trim() === "") {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      // Select only safe public columns; never fetch or expose password_hash.
+      const users = await executeQuery(
+        `SELECT id, name, email, created_at
+         FROM users
+         WHERE id = $1`,
+        [userId],
+      );
+
+      const user = users[0];
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "User not found.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          created_at: user.created_at,
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export const getMe = createGetMeController();

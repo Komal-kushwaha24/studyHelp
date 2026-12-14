@@ -14,7 +14,8 @@ This index answers interviews using the implementation status of this repository
 | Login API | Implemented (`POST /api/auth/login`) |
 | Refresh token API | Implemented (`POST /api/auth/refresh`) |
 | Logout API | Implemented (`POST /api/auth/logout`) |
-| Auth middleware / session listing | NOT IMPLEMENTED |
+| Authentication middleware | Implemented (`authenticate` Bearer JWT middleware + `GET /api/auth/me`) |
+| Session listing / protected routes | NOT IMPLEMENTED |
 
 ## Core questions
 
@@ -70,9 +71,8 @@ documented claim and revocation strategy.
 
 Do not present the following as completed:
 
-- [JWT Access Token](07-jwt-access-token.md) (verification middleware not implemented; access tokens are issued by [User Login](06-user-login.md) and [Refresh Token](08-refresh-token.md))
 - [Session Management](09-session-management.md) (session listing APIs not implemented; session creation, reuse revocation, and `POST /api/auth/logout` are implemented)
-- [Authentication Middleware](10-authentication-middleware.md)
+- Protected feature routes outside auth (`GET /api/auth/me` is implemented with `authenticate`, while PDF/RAG/AI routes do not exist yet)
 
 ## Troubleshooting
 

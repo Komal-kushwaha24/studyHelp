@@ -52,6 +52,33 @@ export function signAccessToken({ userId, sessionId }, { secret } = {}) {
 }
 
 /**
+ * Verify a short-lived HS256 JWT access token using the configured JWT_SECRET.
+ * Rejects expired tokens, invalid signatures, and unexpected algorithms.
+ *
+ * @param {string} token - Raw JWT string from the Authorization header.
+ * @param {{secret?: string}} [options]
+ * @returns {import("jsonwebtoken").JwtPayload} Verified JWT claims payload.
+ */
+export function verifyAccessToken(token, { secret } = {}) {
+  if (typeof token !== "string" || token.trim() === "") {
+    throw new TypeError("Access token must be a non-empty string.");
+  }
+
+  const signingSecret = getJwtSecret(secret);
+
+  // Pin HS256 to match signAccessToken and prevent algorithm-confusion attacks.
+  const payload = jwt.verify(token, signingSecret, {
+    algorithms: ["HS256"],
+  });
+
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Invalid access token payload.");
+  }
+
+  return payload;
+}
+
+/**
  * Generate a cryptographically random opaque refresh token.
  *
  * @returns {string} High-entropy hex refresh token string.

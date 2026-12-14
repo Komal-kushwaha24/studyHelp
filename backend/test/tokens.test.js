@@ -15,6 +15,7 @@ import {
   getRefreshTokenFromRequest,
   hashRefreshToken,
   signAccessToken,
+  verifyAccessToken,
 } from "../src/utils/tokens.js";
 
 test("token and session TTL constants match approved lifetimes", () => {
@@ -50,6 +51,21 @@ test("signAccessToken rejects missing JWT_SECRET", () => {
       process.env.JWT_SECRET = previous;
     }
   }
+});
+
+test("verifyAccessToken verifies HS256 token and rejects invalid tokens or secrets", () => {
+  const secret = "verify-test-secret";
+  const token = signAccessToken(
+    { userId: "user-123", sessionId: "session-456" },
+    { secret },
+  );
+
+  const decoded = verifyAccessToken(token, { secret });
+  assert.equal(decoded.sub, "user-123");
+  assert.equal(decoded.sid, "session-456");
+
+  assert.throws(() => verifyAccessToken("", { secret }), TypeError);
+  assert.throws(() => verifyAccessToken(token, { secret: "wrong-secret" }));
 });
 
 test("generateRefreshToken produces distinct 256-bit hex tokens", () => {

@@ -14,10 +14,10 @@ this repository.
 | Registration input validation | Implemented |
 | User registration API | Implemented |
 | Login | Implemented (`POST /api/auth/login`) |
-| JWT access tokens | Issued on login and refresh; verification middleware NOT IMPLEMENTED |
+| JWT access tokens | Implemented (15-min `HS256` signing and verification in `tokens.js`) |
 | Refresh tokens and rotation endpoints | Implemented (`POST /api/auth/refresh`) |
 | Session management | Login creation, refresh updates/revocation, and `POST /api/auth/logout` implemented; session listing NOT IMPLEMENTED |
-| Authentication middleware | NOT IMPLEMENTED |
+| Authentication middleware | Implemented (`authenticate` middleware protecting `GET /api/auth/me`) |
 
 ## Documentation map
 
@@ -31,14 +31,14 @@ this repository.
    validation, hashing, duplicate handling, and testing.
 5. [User Login](06-user-login.md) - implemented login API, transactional session
    and refresh-token creation, 15-minute JWT access token, and HttpOnly cookie.
-7. [JWT Access Token](07-jwt-access-token.md) - future access-token verification design and
-   current middleware NOT IMPLEMENTED status.
+7. [JWT Access Token](07-jwt-access-token.md) - implemented 15-minute `HS256`
+   signing, verification, and expiration trade-offs.
 8. [Refresh Token](08-refresh-token.md) - implemented refresh-token rotation,
    reuse detection, row locking, and cookie update.
 9. [Session Management](09-session-management.md) - session creation, refresh
    updates, and implemented `POST /api/auth/logout` revocation.
-10. [Authentication Middleware](10-authentication-middleware.md) - future
-    middleware behavior and current NOT IMPLEMENTED status.
+10. [Authentication Middleware](10-authentication-middleware.md) - implemented
+    Bearer JWT `authenticate` middleware and `req.user` attachment.
 11. [Security Best Practices](11-security-best-practices.md) - principles
     applicable to the implemented and future components.
 12. [Interview Preparation](12-interview-preparation.md) - interview questions
