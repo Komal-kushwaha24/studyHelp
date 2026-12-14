@@ -5,10 +5,14 @@ import jwt from "jsonwebtoken";
 
 import {
   ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_COOKIE_NAME,
   REFRESH_TOKEN_TTL_MS,
   SESSION_TTL_MS,
+  extractCookieValue,
   generateRefreshToken,
+  getClearRefreshCookieOptions,
   getRefreshCookieOptions,
+  getRefreshTokenFromRequest,
   hashRefreshToken,
   signAccessToken,
 } from "../src/utils/tokens.js";
@@ -86,5 +90,43 @@ test("getRefreshCookieOptions configures HttpOnly 7-day cookie options", () => {
   assert.equal(prodOptions.sameSite, "lax");
   assert.equal(prodOptions.path, "/api/auth");
   assert.equal(prodOptions.maxAge, 7 * 24 * 60 * 60 * 1000);
+});
+
+test("getClearRefreshCookieOptions preserves path and flags while omitting maxAge", () => {
+  assert.deepEqual(getClearRefreshCookieOptions(false), {
+    httpOnly: true,
+    secure: false,
+    sameSite: "lax",
+    path: "/api/auth",
+  });
+  assert.deepEqual(getClearRefreshCookieOptions(true), {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/api/auth",
+  });
+});
+
+test("extractCookieValue and getRefreshTokenFromRequest parse refreshToken safely", () => {
+  assert.equal(
+    extractCookieValue(`theme=dark; ${REFRESH_COOKIE_NAME}=abc%20123; foo=bar`, REFRESH_COOKIE_NAME),
+    "abc 123",
+  );
+  assert.equal(extractCookieValue(`${REFRESH_COOKIE_NAME}=%E0%A4%A`, REFRESH_COOKIE_NAME), null);
+  assert.equal(extractCookieValue("other=value", REFRESH_COOKIE_NAME), null);
+  assert.equal(getRefreshTokenFromRequest({ headers: {} }), null);
+  assert.equal(
+    getRefreshTokenFromRequest({
+      headers: { cookie: `${REFRESH_COOKIE_NAME}=raw-hex-token` },
+    }),
+    "raw-hex-token",
+  );
+  assert.equal(
+    getRefreshTokenFromRequest({
+      cookies: { [REFRESH_COOKIE_NAME]: "parsed-token" },
+      headers: {},
+    }),
+    "parsed-token",
+  );
 });
 

@@ -14,9 +14,9 @@ this repository.
 | Registration input validation | Implemented |
 | User registration API | Implemented |
 | Login | Implemented (`POST /api/auth/login`) |
-| JWT access tokens | Issued on login; verification middleware NOT IMPLEMENTED |
-| Refresh tokens and rotation endpoints | Issued on login; refresh endpoint NOT IMPLEMENTED |
-| Session management | Created on login; revocation/logout NOT IMPLEMENTED |
+| JWT access tokens | Issued on login and refresh; verification middleware NOT IMPLEMENTED |
+| Refresh tokens and rotation endpoints | Implemented (`POST /api/auth/refresh`) |
+| Session management | Login creation, refresh updates/revocation, and `POST /api/auth/logout` implemented; session listing NOT IMPLEMENTED |
 | Authentication middleware | NOT IMPLEMENTED |
 
 ## Documentation map
@@ -33,10 +33,10 @@ this repository.
    and refresh-token creation, 15-minute JWT access token, and HttpOnly cookie.
 7. [JWT Access Token](07-jwt-access-token.md) - future access-token verification design and
    current middleware NOT IMPLEMENTED status.
-8. [Refresh Token](08-refresh-token.md) - future rotation flow and current
-   refresh endpoint NOT IMPLEMENTED status.
-9. [Session Management](09-session-management.md) - future session lifecycle
-   and logout/revocation NOT IMPLEMENTED status.
+8. [Refresh Token](08-refresh-token.md) - implemented refresh-token rotation,
+   reuse detection, row locking, and cookie update.
+9. [Session Management](09-session-management.md) - session creation, refresh
+   updates, and implemented `POST /api/auth/logout` revocation.
 10. [Authentication Middleware](10-authentication-middleware.md) - future
     middleware behavior and current NOT IMPLEMENTED status.
 11. [Security Best Practices](11-security-best-practices.md) - principles

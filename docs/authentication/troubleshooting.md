@@ -12,12 +12,13 @@ project-wide source of truth and avoid duplicating entries.
 - [Session Issues](../troubleshooting.md#sessions)
 - [Token Issues](../troubleshooting.md#tokens)
 
-## Current Status for Login API (`POST /api/auth/login`)
+## Current Status for Login, Refresh, and Logout APIs
 
 - No runtime or integration troubleshooting issues were recorded during unit-tested
-  Login API implementation (`61` of `61` backend unit tests passing with mocked
-  database dependencies).
-- Live PostgreSQL/Supabase execution for `POST /api/auth/login` remains
-  unverified locally until `JWT_SECRET` and `DATABASE_URL` are configured and
-  tested against the migrated `users`, `sessions`, and `refresh_tokens` tables.
+  Login (`POST /api/auth/login`), Refresh (`POST /api/auth/refresh`), and Logout
+  (`POST /api/auth/logout`) API implementation (`77` of `77` backend unit tests
+  passing with mocked/fake database dependencies).
+- Live PostgreSQL/Supabase execution for `POST /api/auth/logout` remains
+  unverified via automated tests until exercised manually with Postman against
+  the migrated `users`, `sessions`, and `refresh_tokens` tables.
 

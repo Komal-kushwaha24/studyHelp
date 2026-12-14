@@ -99,3 +99,74 @@ export function getRefreshCookieOptions(
   };
 }
 
+/**
+ * Build cookie options for clearing the refreshToken cookie on logout.
+ * Preserves the exact path and security flags while omitting maxAge so
+ * Express res.clearCookie() expires the matching cookie cleanly.
+ *
+ * @param {boolean} [isProduction]
+ * @returns {import("express").CookieOptions}
+ */
+export function getClearRefreshCookieOptions(
+  isProduction = process.env.NODE_ENV === "production",
+) {
+  const { maxAge: _maxAge, ...clearOptions } =
+    getRefreshCookieOptions(isProduction);
+  return clearOptions;
+}
+
+/**
+ * Extract a named cookie value from an HTTP Cookie header without extra dependencies.
+ *
+ * @param {string | undefined} cookieHeader
+ * @param {string} cookieName
+ * @returns {string | null} Decoded non-empty cookie value or null.
+ */
+export function extractCookieValue(cookieHeader, cookieName) {
+  if (typeof cookieHeader !== "string" || cookieHeader.trim() === "") {
+    return null;
+  }
+
+  const pairs = cookieHeader.split(";");
+  for (const pair of pairs) {
+    const separatorIndex = pair.indexOf("=");
+    if (separatorIndex <= 0) {
+      continue;
+    }
+
+    const name = pair.slice(0, separatorIndex).trim();
+    if (name !== cookieName) {
+      continue;
+    }
+
+    const rawValue = pair.slice(separatorIndex + 1).trim();
+    if (rawValue === "") {
+      return null;
+    }
+
+    try {
+      const decoded = decodeURIComponent(rawValue);
+      return decoded.trim() === "" ? null : decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Read the refresh token from parsed cookies or the raw Cookie header.
+ *
+ * @param {{cookies?: Record<string, unknown>, headers?: Record<string, unknown>}} req
+ * @returns {string | null}
+ */
+export function getRefreshTokenFromRequest(req) {
+  const parsedValue = req?.cookies?.[REFRESH_COOKIE_NAME];
+  if (typeof parsedValue === "string" && parsedValue.trim() !== "") {
+    return parsedValue;
+  }
+
+  return extractCookieValue(req?.headers?.cookie, REFRESH_COOKIE_NAME);
+}
+

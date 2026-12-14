@@ -33,7 +33,7 @@ cd backend
 npm run dev
 ```
 
-The backend listens on port `3000` by default. `npm start` runs it without Node's watch mode. It currently configures CORS (with `credentials: true`) and JSON parsing, and mounts `POST /api/auth/register` and `POST /api/auth/login`.
+The backend listens on port `3000` by default. `npm start` runs it without Node's watch mode. It currently configures CORS (with `credentials: true`) and JSON parsing, and mounts `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, and `POST /api/auth/logout`.
 
 ## Environment configuration
 

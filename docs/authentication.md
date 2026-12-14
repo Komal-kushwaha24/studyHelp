@@ -10,10 +10,11 @@
 > Status: **MIXED IMPLEMENTATION**
 >
 > The database migration is prepared but execution is not verified. The bcrypt
-> password utility, Zod validation modules, user registration API, and user
-> login API (`POST /api/auth/login`) are implemented. The PostgreSQL pool and
-> transaction helper are implemented locally, while live Supabase connectivity is
-> not verified. Refresh-token rotation endpoints, logout, session revocation,
+> password utility, Zod validation modules, user registration API, user login
+> API (`POST /api/auth/login`), refresh-token rotation API
+> (`POST /api/auth/refresh`), and logout API (`POST /api/auth/logout`) are
+> implemented. The PostgreSQL pool and transaction helper are implemented
+> locally, while live Supabase connectivity is not verified. Session listing,
 > authentication middleware, and Supabase Auth remain NOT IMPLEMENTED.
 
 ## Why authentication needs separate entities
