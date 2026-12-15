@@ -37,6 +37,8 @@ cookie.
     [registration.schema.js](../../backend/src/validation/registration.schema.js),
     sending only `{ name, email, password }` (and auto-logging in to `/dashboard`).
   - Login enforces `<= 72` UTF-8 bytes and sends only `{ email, password }`.
+  - Forgot/reset password pages (`/forgot-password` and `/reset-password?token=...`)
+    connect to `POST /api/auth/forgot-password` and `POST /api/auth/reset-password`.
   - `/dashboard` is registered behind `ProtectedRoute` in `App.jsx`.
   - Sidebar `Sign out` calls `logout()` (`POST /api/auth/logout`), clears
     in-memory state, and navigates to `/login`.
