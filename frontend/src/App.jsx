@@ -1,11 +1,12 @@
-import { Component, useEffect } from 'react'
-import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom'
+import { Component, useEffect, useState } from 'react'
+import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppStateProvider } from '@/components/notewise/app-state'
 import { AuthPage } from '@/components/notewise/auth'
+import { AuthProvider, GuestRoute, ProtectedRoute, useAuth } from '@/components/notewise/auth-context'
 import { MarketingPage } from '@/components/notewise/landing'
 import { PremiumLanding } from '@/components/notewise/premium-landing'
-import { NotFoundCard } from '@/components/notewise/shared'
-import { Button, ErrorState, buttonVariants } from '@/components/ui'
+import { NotFoundCard, PageHeader, Workspace } from '@/components/notewise/shared'
+import { Button, Card, ErrorState, buttonVariants } from '@/components/ui'
 
 const ROUTE_TITLES = {
   '/': 'StudyHelp — Turn Your Study Material Into Your Personal Learning Journey',
@@ -15,6 +16,7 @@ const ROUTE_TITLES = {
   '/login': 'Log in — StudyHelp',
   '/signup': 'Sign up — StudyHelp',
   '/forgot-password': 'Forgot password — StudyHelp',
+  '/dashboard': 'Dashboard — StudyHelp',
 }
 
 function RouteEffects() {
@@ -96,22 +98,102 @@ function NotFoundView() {
   )
 }
 
+function DashboardView() {
+  const navigate = useNavigate()
+  const { user, logout, refreshProfile } = useAuth()
+  const [refreshing, setRefreshing] = useState(false)
+  const [profileError, setProfileError] = useState('')
+
+  async function handleRefreshProfile() {
+    setProfileError('')
+    setRefreshing(true)
+    try {
+      await refreshProfile()
+    } catch (err) {
+      setProfileError(err?.message || 'Unable to refresh profile.')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  async function handleSignOut() {
+    await logout()
+    navigate('/login', { replace: true })
+  }
+
+  return (
+    <Workspace>
+      <div className="stack" style={{ gap: 24 }}>
+        <PageHeader
+          title={`Welcome, ${user?.name || 'Student'}`}
+          description="Your StudyHelp workspace session is active."
+          action={
+            <div className="row" style={{ gap: 10 }}>
+              <Button variant="secondary" onClick={handleRefreshProfile} disabled={refreshing}>
+                {refreshing ? 'Refreshing...' : 'Refresh profile'}
+              </Button>
+              <Button onClick={handleSignOut}>Sign out</Button>
+            </div>
+          }
+        />
+
+        {profileError && (
+          <p role="alert" style={{ color: '#c94747' }}>
+            {profileError}
+          </p>
+        )}
+
+        <Card className="p-5 stack" style={{ gap: 12 }}>
+          <h2 className="section-title">Authenticated account</h2>
+          <p className="small muted">Name: {user?.name}</p>
+          <p className="small muted">Email: {user?.email}</p>
+          <p className="small muted">User ID: {user?.id}</p>
+        </Card>
+      </div>
+    </Workspace>
+  )
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <AppErrorBoundary>
         <AppStateProvider>
-          <RouteEffects />
-          <Routes>
-            <Route path="/" element={<PremiumLanding />} />
-            <Route path="/features" element={<MarketingPage page="features" />} />
-            <Route path="/how-it-works" element={<MarketingPage page="how-it-works" />} />
-            <Route path="/about" element={<MarketingPage page="about" />} />
-            <Route path="/login" element={<AuthPage page="login" />} />
-            <Route path="/signup" element={<AuthPage page="signup" />} />
-            <Route path="/forgot-password" element={<AuthPage page="forgot-password" />} />
-            <Route path="*" element={<NotFoundView />} />
-          </Routes>
+          <AuthProvider>
+            <RouteEffects />
+            <Routes>
+              <Route path="/" element={<PremiumLanding />} />
+              <Route path="/features" element={<MarketingPage page="features" />} />
+              <Route path="/how-it-works" element={<MarketingPage page="how-it-works" />} />
+              <Route path="/about" element={<MarketingPage page="about" />} />
+              <Route
+                path="/login"
+                element={
+                  <GuestRoute>
+                    <AuthPage page="login" />
+                  </GuestRoute>
+                }
+              />
+              <Route
+                path="/signup"
+                element={
+                  <GuestRoute>
+                    <AuthPage page="signup" />
+                  </GuestRoute>
+                }
+              />
+              <Route path="/forgot-password" element={<AuthPage page="forgot-password" />} />
+              <Route
+                path="/dashboard"
+                element={
+                  <ProtectedRoute>
+                    <DashboardView />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="*" element={<NotFoundView />} />
+            </Routes>
+          </AuthProvider>
         </AppStateProvider>
       </AppErrorBoundary>
     </BrowserRouter>

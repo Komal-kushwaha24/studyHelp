@@ -1,0 +1,213 @@
+const AUTH_API_BASE = '/api/auth'
+
+/**
+ * Structured error returned from StudyHelp backend API requests.
+ */
+export class ApiError extends Error {
+  constructor(message, { status = 500, errors = [] } = {}) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.errors = errors
+  }
+}
+
+// Single-flight promise shared across concurrent 401 responses so parallel
+// requests trigger only one refresh-token rotation call instead of racing.
+let activeRefreshPromise = null
+
+async function parseJsonSafe(response) {
+  try {
+    return await response.json()
+  } catch {
+    return null
+  }
+}
+
+function buildApiError(status, payload, fallbackMessage) {
+  const fieldErrors = Array.isArray(payload?.errors) ? payload.errors : []
+  const firstFieldMessage =
+    fieldErrors.length > 0 && typeof fieldErrors[0]?.message === 'string'
+      ? fieldErrors[0].message
+      : null
+
+  const message =
+    firstFieldMessage ||
+    (typeof payload?.message === 'string' && payload.message.trim() !== ''
+      ? payload.message
+      : fallbackMessage)
+
+  return new ApiError(message, { status, errors: fieldErrors })
+}
+
+async function requestJson(url, options = {}, fallbackMessage = 'Request failed.') {
+  const response = await fetch(url, options)
+  const payload = await parseJsonSafe(response)
+
+  if (!response.ok) {
+    throw buildApiError(response.status, payload, fallbackMessage)
+  }
+
+  return payload
+}
+
+/**
+ * Register a new StudyHelp account with strict server-accepted fields only.
+ *
+ * @param {{name: string, email: string, password: string}} input
+ */
+export function registerUser({ name, email, password }) {
+  return requestJson(
+    `${AUTH_API_BASE}/register`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, email, password }),
+    },
+    'Registration failed.',
+  )
+}
+
+/**
+ * Authenticate a user, receiving an access token in JSON and an HttpOnly
+ * refreshToken cookie from the backend.
+ *
+ * @param {{email: string, password: string}} input
+ */
+export function loginUser({ email, password }) {
+  return requestJson(
+    `${AUTH_API_BASE}/login`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email, password }),
+    },
+    'Login failed.',
+  )
+}
+
+/**
+ * Rotate the HttpOnly refreshToken cookie for a fresh 15-minute access token.
+ * Uses a single-flight lock to prevent concurrent refresh-token rotation races.
+ */
+export function refreshSession() {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise
+  }
+
+  activeRefreshPromise = requestJson(
+    `${AUTH_API_BASE}/refresh`,
+    {
+      method: 'POST',
+      credentials: 'include',
+    },
+    'Session expired. Please log in again.',
+  ).finally(() => {
+    activeRefreshPromise = null
+  })
+
+  return activeRefreshPromise
+}
+
+/**
+ * Revoke the active session on the backend and clear the HttpOnly cookie.
+ */
+export function logoutUser() {
+  return requestJson(
+    `${AUTH_API_BASE}/logout`,
+    {
+      method: 'POST',
+      credentials: 'include',
+    },
+    'Logout failed.',
+  )
+}
+
+/**
+ * Fetch the currently authenticated user's public profile using a Bearer JWT.
+ *
+ * @param {string} accessToken
+ */
+export function getCurrentUser(accessToken) {
+  return requestJson(
+    `${AUTH_API_BASE}/me`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    'Unable to load user profile.',
+  )
+}
+
+/**
+ * Execute an authenticated API request using the in-memory access token.
+ * If the server responds with HTTP 401, refreshes once via the single-flight
+ * refresh mechanism and retries the original request a single time.
+ *
+ * @param {string} url
+ * @param {RequestInit} [options]
+ * @param {{
+ *   getAccessToken: () => string | null,
+ *   setAccessToken: (token: string | null) => void,
+ *   onAuthFailure?: () => void,
+ * }} authHandlers
+ */
+export async function fetchWithAuth(
+  url,
+  options = {},
+  { getAccessToken, setAccessToken, onAuthFailure },
+) {
+  const execute = (token) => {
+    const headers = new Headers(options.headers ?? {})
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`)
+    }
+
+    return fetch(url, {
+      ...options,
+      credentials: options.credentials ?? 'include',
+      headers,
+    })
+  }
+
+  let response = await execute(getAccessToken())
+
+  if (response.status === 401) {
+    let refreshed
+    try {
+      refreshed = await refreshSession()
+    } catch (error) {
+      setAccessToken(null)
+      onAuthFailure?.()
+      throw error
+    }
+
+    const nextToken = refreshed?.accessToken ?? null
+    if (!nextToken) {
+      setAccessToken(null)
+      onAuthFailure?.()
+      throw new ApiError('Session expired. Please log in again.', { status: 401 })
+    }
+
+    setAccessToken(nextToken)
+    // Retry the original request once with the refreshed access token.
+    response = await execute(nextToken)
+
+    if (response.status === 401) {
+      const payload = await parseJsonSafe(response)
+      setAccessToken(null)
+      onAuthFailure?.()
+      throw buildApiError(401, payload, 'Authentication failed.')
+    }
+  }
+
+  const payload = await parseJsonSafe(response)
+  if (!response.ok) {
+    throw buildApiError(response.status, payload, 'Request failed.')
+  }
+
+  return payload
+}

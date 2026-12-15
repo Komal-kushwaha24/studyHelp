@@ -2,10 +2,10 @@
 
 ## Current setup
 
-- `frontend/` contains the React application entry point and Vite development/build configuration.
-- `backend/` contains the Express server entry point.
+- `frontend/` contains the React application entry point, marketing/auth UI, protected `/dashboard` route, in-memory `AuthProvider`, and Vite `/api` development proxy.
+- `backend/` contains the Express server and authentication routes (`/api/auth/register`, `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/me`).
 - The frontend and backend are separate npm projects with independent dependencies.
-- CORS allows the Vite development origin by default. The backend port and allowed origin can be configured through environment variables.
+- CORS allows the Vite development origin with `credentials: true` by default. The backend port and allowed origin can be configured through environment variables.
 
 ## Planned integrations
 

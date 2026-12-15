@@ -82,11 +82,21 @@ test("rejects an empty password", () => {
   assert.equal(result.success, false);
 });
 
+test("accepts an 8-character minimum-length password", () => {
+  const result = registrationSchema.safeParse({
+    name: "John Doe",
+    email: "john@example.com",
+    password: "ValidPass",
+  });
+
+  assert.equal(result.success, true);
+});
+
 test("rejects a password below the minimum length", () => {
   const result = registrationSchema.safeParse({
     name: "John Doe",
     email: "john@example.com",
-    password: "short",
+    password: "1234567",
   });
 
   assert.equal(result.success, false);
