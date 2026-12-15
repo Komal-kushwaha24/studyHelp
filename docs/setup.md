@@ -24,7 +24,7 @@ cd frontend
 npm run dev
 ```
 
-Vite prints the local URL, normally `http://localhost:5173`. The page currently renders a setup-only readiness message.
+Vite prints the local URL, normally `http://localhost:5173`. `frontend/vite.config.js` proxies relative `/api` requests to `http://localhost:3000` during local development so `HttpOnly` auth cookies remain same-origin.
 
 ## Run the backend
 

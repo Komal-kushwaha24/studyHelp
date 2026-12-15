@@ -456,7 +456,7 @@ HTTP clients can send arbitrary fields and bypass frontend code.
 - `name`: string, trimmed, required, and limited to 100 characters.
 - `email`: string, trimmed, lower-case, required, valid email format, and limited
   to 254 characters.
-- `password`: string, required, between 12 and 72 characters, and no more than
+- `password`: string, required, between 8 and 72 characters, and no more than
   72 UTF-8 bytes. It is not trimmed or transformed.
 
 The password policy is consistent with the bcrypt utility: it rejects passwords

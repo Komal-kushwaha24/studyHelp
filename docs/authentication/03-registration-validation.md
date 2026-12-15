@@ -18,7 +18,7 @@ client can bypass frontend validation or submit unexpected fields.
 | --- | --- |
 | `name` | String, trim, 1-100 characters |
 | `email` | String, trim, lower-case, valid format, 1-254 characters |
-| `password` | String, 12-72 characters, no more than 72 UTF-8 bytes |
+| `password` | String, 8-72 characters, no more than 72 UTF-8 bytes |
 
 The schema uses `.strict()`, rejecting fields such as `id`, `passwordHash`,
 `role`, `isAdmin`, and `createdAt`. Trusted server code must assign identity

@@ -122,7 +122,7 @@ Validation rules:
 
 - Name must be a string, trimmed, non-empty, and at most 100 characters.
 - Email must be a string, trimmed, lower-case, valid, and at most 254 characters.
-- Password must be a string, 12-72 characters, and at most 72 UTF-8 bytes.
+- Password must be a string, 8-72 characters, and at most 72 UTF-8 bytes.
 - Unexpected fields are rejected.
 
 ## Duplicate email

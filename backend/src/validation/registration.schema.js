@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const NAME_MAX_LENGTH = 100;
 const EMAIL_MAX_LENGTH = 254;
-const PASSWORD_MIN_LENGTH = 12;
+const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_CHAR_LENGTH = 72;
 const BCRYPT_MAX_BYTE_LENGTH = 72;
 

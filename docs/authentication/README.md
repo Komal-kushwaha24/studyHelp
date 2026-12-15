@@ -43,7 +43,9 @@ this repository.
     applicable to the implemented and future components.
 12. [Interview Preparation](12-interview-preparation.md) - interview questions
     grounded in the current repository.
-13. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
+13. [Frontend Integration](13-frontend-integration.md) - React auth context,
+    Vite `/api` proxy, single-flight refresh, and future Vercel + Render steps.
+14. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
     central troubleshooting log.
 
 ## Architecture overview

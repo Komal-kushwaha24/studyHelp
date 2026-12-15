@@ -4,6 +4,7 @@ import { BookOpen, ChartNoAxesCombined, CircleHelp, Compass, FileText, Graduatio
 import { MobileNavDrawer, ProfileMenu, SidebarNav, SidebarNavGroup, SidebarNavItem, Topbar, WorkspaceShell, } from '@/components/layout/workspace-primitives';
 import { EmptyState, Modal as UIModal, PageHeader as UIPageHeader, Progress as UIProgress, Tabs, buttonVariants, } from '@/components/ui';
 import { useAppState } from './app-state';
+import { useAuth } from './auth-context';
 export function Brand() {
     return (<span className="brand">
       <span className="brand-mark">
@@ -78,6 +79,7 @@ export function Workspace({ children }) {
     const { pathname: path } = useLocation();
     const navigate = useNavigate();
     const { courses, courseContents, quizzes, flashcardDecks, profile, theme, toggleTheme } = useAppState();
+    const { user, logout } = useAuth();
     const [open, setOpen] = useState(false);
     const [paletteOpen, setPaletteOpen] = useState(false);
     const [paletteQuery, setPaletteQuery] = useState('');
@@ -216,7 +218,9 @@ export function Workspace({ children }) {
             return all;
         return all.filter((item) => item.label.toLowerCase().includes(q) || item.meta.toLowerCase().includes(q));
     }, [courses, courseContents, quizzes, flashcardDecks, paletteQuery, activeCourseId]);
-    const initial = profile.name.trim()[0]?.toUpperCase() || 'S';
+    const displayName = user?.name?.trim() || profile.name.trim() || 'Student';
+    const displaySubtitle = user?.email || profile.plan;
+    const initial = displayName[0]?.toUpperCase() || 'S';
     const sidebar = (<SidebarNav brand={<Link to="/" onClick={() => setOpen(false)}>
           <Brand />
         </Link>} open={open} onClose={() => setOpen(false)} footer={<>
@@ -225,7 +229,7 @@ export function Workspace({ children }) {
             <SidebarNavItem href="/about" label="Help & Support" icon={<CircleHelp size={17}/>} onNavigate={() => setOpen(false)}/>
           </SidebarNavGroup>
 
-          <ProfileMenu name={profile.name.trim() || 'Student'} subtitle={profile.plan} actions={[
+          <ProfileMenu name={displayName} subtitle={displaySubtitle} actions={[
                 {
                     label: 'Profile settings',
                     href: '/settings/profile',
@@ -245,9 +249,12 @@ export function Workspace({ children }) {
                 },
                 {
                     label: 'Sign out',
-                    href: '/login',
                     icon: <LogOut size={14}/>,
-                    onClick: () => setOpen(false),
+                    onClick: async () => {
+                        setOpen(false);
+                        await logout();
+                        navigate('/login', { replace: true });
+                    },
                     separatorBefore: true,
                 },
             ]}/>
