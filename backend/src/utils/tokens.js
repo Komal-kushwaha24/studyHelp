@@ -4,9 +4,10 @@ import jwt from "jsonwebtoken";
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const PASSWORD_RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
 export const REFRESH_COOKIE_NAME = "refreshToken";
 
-const REFRESH_TOKEN_BYTE_LENGTH = 32;
+const OPAQUE_TOKEN_BYTE_LENGTH = 32;
 
 function getJwtSecret(secret) {
   const resolved = secret ?? process.env.JWT_SECRET;
@@ -79,12 +80,41 @@ export function verifyAccessToken(token, { secret } = {}) {
 }
 
 /**
+ * Generate a cryptographically random 256-bit opaque token (hex-encoded).
+ * Reused for both refresh tokens and single-use password reset tokens.
+ *
+ * @returns {string} High-entropy hex token string.
+ */
+export function generateOpaqueToken() {
+  return crypto.randomBytes(OPAQUE_TOKEN_BYTE_LENGTH).toString("hex");
+}
+
+/**
+ * Hash a high-entropy opaque token with SHA-256 before database storage or lookup.
+ *
+ * @param {string} rawToken
+ * @param {string} [label] - Human-readable token name for argument errors.
+ * @returns {string} Hex-encoded SHA-256 digest.
+ */
+export function hashOpaqueToken(rawToken, label = "Token") {
+  if (typeof rawToken !== "string") {
+    throw new TypeError(`${label} must be a string.`);
+  }
+
+  if (rawToken.length === 0) {
+    throw new RangeError(`${label} must not be empty.`);
+  }
+
+  return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
+}
+
+/**
  * Generate a cryptographically random opaque refresh token.
  *
  * @returns {string} High-entropy hex refresh token string.
  */
 export function generateRefreshToken() {
-  return crypto.randomBytes(REFRESH_TOKEN_BYTE_LENGTH).toString("hex");
+  return generateOpaqueToken();
 }
 
 /**
@@ -97,15 +127,7 @@ export function generateRefreshToken() {
  * @returns {string} Hex-encoded SHA-256 digest.
  */
 export function hashRefreshToken(rawToken) {
-  if (typeof rawToken !== "string") {
-    throw new TypeError("Refresh token must be a string.");
-  }
-
-  if (rawToken.length === 0) {
-    throw new RangeError("Refresh token must not be empty.");
-  }
-
-  return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
+  return hashOpaqueToken(rawToken, "Refresh token");
 }
 
 /**

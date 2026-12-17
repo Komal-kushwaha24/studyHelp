@@ -15,11 +15,11 @@ project-wide source of truth and avoid duplicating entries.
 ## Current Status for Authentication APIs and Middleware
 
 - No runtime or integration troubleshooting issues were recorded during unit-tested
-  Login (`POST /api/auth/login`), Refresh (`POST /api/auth/refresh`), Logout
-  (`POST /api/auth/logout`), `authenticate` middleware, and `GET /api/auth/me`
-  implementation (`93` of `93` backend unit tests passing with mocked/fake
-  database dependencies).
-- Live PostgreSQL/Supabase execution for `POST /api/auth/logout` and
-  `GET /api/auth/me` remains unverified via automated tests until exercised in
-  live testing.
+  implementation of the authentication APIs, middleware, or forgot/reset
+  password endpoints (automated backend tests use mocked/fake database and
+  mailer dependencies).
+- Live PostgreSQL/Supabase execution for `POST /api/auth/logout`,
+  `GET /api/auth/me`, `POST /api/auth/forgot-password`, and
+  `POST /api/auth/reset-password` (including applying the `password_reset_tokens`
+  migration) remains unverified until exercised in live testing.
 

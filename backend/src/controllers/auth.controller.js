@@ -1,15 +1,19 @@
 
 import { query, withTransaction } from "../config/database.js";
+import { sendPasswordResetEmail } from "../utils/mailer.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import {
   ACCESS_TOKEN_TTL_SECONDS,
+  PASSWORD_RESET_TOKEN_TTL_MS,
   REFRESH_COOKIE_NAME,
   REFRESH_TOKEN_TTL_MS,
   SESSION_TTL_MS,
+  generateOpaqueToken,
   generateRefreshToken,
   getClearRefreshCookieOptions,
   getRefreshCookieOptions,
   getRefreshTokenFromRequest,
+  hashOpaqueToken,
   hashRefreshToken,
   signAccessToken,
 } from "../utils/tokens.js";
@@ -493,3 +497,227 @@ export function createGetMeController({ executeQuery = query } = {}) {
 }
 
 export const getMe = createGetMeController();
+
+const FORGOT_PASSWORD_GENERIC_MESSAGE =
+  "If an account with that email exists, a password reset link has been sent.";
+
+/**
+ * Revoke every active session and refresh token owned by a user inside the
+ * active transaction (used after a password reset to invalidate compromised sessions).
+ */
+async function revokeAllUserSessionsAndTokens(txQuery, userId) {
+  await txQuery(
+    `UPDATE sessions
+     SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP)
+     WHERE user_id = $1
+       AND revoked_at IS NULL`,
+    [userId],
+  );
+
+  await txQuery(
+    `UPDATE refresh_tokens
+     SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP)
+     WHERE session_id IN (SELECT id FROM sessions WHERE user_id = $1)
+       AND revoked_at IS NULL`,
+    [userId],
+  );
+}
+
+/**
+ * Create the Express handler for POST /api/auth/forgot-password.
+ * Generates a single-use 15-minute reset token, stores only its SHA-256 hash
+ * while revoking previous unused tokens for the user, sends the reset link
+ * via nodemailer, and always returns a generic 200 to avoid email enumeration.
+ */
+export function createForgotPasswordController({
+  executeQuery = query,
+  runInTransaction = withTransaction,
+  createToken = generateOpaqueToken,
+  hashToken = hashOpaqueToken,
+  sendResetEmail = sendPasswordResetEmail,
+  getAppBaseUrl = () =>
+    process.env.APP_URL || process.env.CORS_ORIGIN || "http://localhost:5173",
+  now = () => Date.now(),
+} = {}) {
+  return async function forgotPassword(req, res, next) {
+    try {
+      const { email } = req.body;
+
+      const users = await executeQuery(
+        `SELECT id, email
+         FROM users
+         WHERE lower(email) = $1`,
+        [email],
+      );
+
+      const user = users[0];
+      if (!user) {
+        // Return the same generic 200 response whether or not the account exists.
+        return res.status(200).json({
+          success: true,
+          message: FORGOT_PASSWORD_GENERIC_MESSAGE,
+        });
+      }
+
+      const rawToken = createToken();
+      const tokenHash = hashToken(rawToken, "Password reset token");
+      const expiresAt = new Date(now() + PASSWORD_RESET_TOKEN_TTL_MS);
+
+      const { tokenId } = await runInTransaction(async (txQuery) => {
+        // Invalidate any prior unused reset links so only the newest link works.
+        await txQuery(
+          `UPDATE password_reset_tokens
+           SET revoked_at = CURRENT_TIMESTAMP
+           WHERE user_id = $1
+             AND used_at IS NULL
+             AND revoked_at IS NULL`,
+          [user.id],
+        );
+
+        const inserted = await txQuery(
+          `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          [user.id, tokenHash, expiresAt],
+        );
+
+        const created = inserted[0];
+        if (!created?.id) {
+          throw new Error("Failed to store password reset token.");
+        }
+
+        return { tokenId: created.id };
+      });
+
+      const baseUrl = String(getAppBaseUrl()).replace(/\/+$/, "");
+      const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+      try {
+        await sendResetEmail({ to: user.email, resetUrl });
+      } catch (emailError) {
+        // Best-effort cleanup so an undelivered email does not leave an active token.
+        try {
+          await executeQuery(
+            `UPDATE password_reset_tokens
+             SET revoked_at = CURRENT_TIMESTAMP
+             WHERE id = $1
+               AND revoked_at IS NULL`,
+            [tokenId],
+          );
+        } catch {
+          // Preserve the original email delivery failure for centralized handling.
+        }
+        throw emailError;
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: FORGOT_PASSWORD_GENERIC_MESSAGE,
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export const forgotPassword = createForgotPasswordController();
+
+/**
+ * Create the Express handler for POST /api/auth/reset-password.
+ * Locks and verifies the hashed single-use reset token inside a PostgreSQL
+ * transaction, updates the user's bcrypt password hash, marks the token used,
+ * and revokes all active sessions and refresh tokens across all devices.
+ */
+export function createResetPasswordController({
+  runInTransaction = withTransaction,
+  hashToken = hashOpaqueToken,
+  createPasswordHash = hashPassword,
+  now = () => Date.now(),
+} = {}) {
+  return async function resetPassword(req, res, next) {
+    try {
+      const { token, password } = req.body;
+      const presentedTokenHash = hashToken(token, "Password reset token");
+
+      const outcome = await runInTransaction(async (txQuery) => {
+        const currentTime = now();
+
+        // Lock the reset token row to prevent concurrent reset requests from
+        // consuming the same single-use token twice.
+        const rows = await txQuery(
+          `SELECT id, user_id, expires_at, used_at, revoked_at
+           FROM password_reset_tokens
+           WHERE token_hash = $1
+           FOR UPDATE`,
+          [presentedTokenHash],
+        );
+
+        const tokenRecord = rows[0];
+        const isExpired =
+          !tokenRecord ||
+          new Date(tokenRecord.expires_at).getTime() <= currentTime;
+
+        if (
+          !tokenRecord ||
+          tokenRecord.used_at !== null ||
+          tokenRecord.revoked_at !== null ||
+          isExpired
+        ) {
+          return {
+            status: 400,
+            body: {
+              success: false,
+              message: "Invalid or expired password reset token.",
+            },
+          };
+        }
+
+        const passwordHash = await createPasswordHash(password);
+
+        const updatedUsers = await txQuery(
+          `UPDATE users
+           SET password_hash = $1
+           WHERE id = $2
+           RETURNING id`,
+          [passwordHash, tokenRecord.user_id],
+        );
+
+        if (updatedUsers.length !== 1) {
+          throw new Error("Failed to update user password.");
+        }
+
+        const updatedTokens = await txQuery(
+          `UPDATE password_reset_tokens
+           SET used_at = CURRENT_TIMESTAMP
+           WHERE id = $1
+             AND used_at IS NULL
+             AND revoked_at IS NULL
+           RETURNING id`,
+          [tokenRecord.id],
+        );
+
+        if (updatedTokens.length !== 1) {
+          throw new Error("Password reset token state changed concurrently.");
+        }
+
+        // Revoke every session and refresh token so stale devices must log in again.
+        await revokeAllUserSessionsAndTokens(txQuery, tokenRecord.user_id);
+
+        return {
+          status: 200,
+          body: {
+            success: true,
+            message:
+              "Password reset successful. Please log in with your new password.",
+          },
+        };
+      });
+
+      return res.status(outcome.status).json(outcome.body);
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export const resetPassword = createResetPasswordController();

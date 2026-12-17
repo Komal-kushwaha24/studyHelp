@@ -1,6 +1,7 @@
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useState } from 'react'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Sparkles } from 'lucide-react'
+import { requestPasswordReset, resetPassword } from '@/lib/auth-api'
 import { useAuth } from './auth-context'
 import { Brand } from './shared'
 
@@ -14,17 +15,21 @@ function getUtf8ByteLength(value) {
 export function AuthPage({ page }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { login, register } = useAuth()
+  const [searchParams] = useSearchParams()
+  const { login, register, clearSession } = useAuth()
 
   const [show, setShow] = useState(false)
   const [confirmShow, setConfirmShow] = useState(false)
-  const [previewState, setPreviewState] = useState('none')
+  const [resultState, setResultState] = useState('none')
   const [submittedEmail, setSubmittedEmail] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   const signup = page === 'signup'
   const forgot = page === 'forgot-password'
+  const reset = page === 'reset-password'
+  const resetToken = reset ? (searchParams.get('token')?.trim() ?? '') : ''
   const redirectTarget = location.state?.from?.pathname || '/dashboard'
 
   async function handleSubmit(e) {
@@ -32,16 +37,79 @@ export function AuthPage({ page }) {
     setError('')
 
     const data = new FormData(e.currentTarget)
-    const emailVal = String(data.get('email') ?? '').trim()
 
-    if (!emailVal || !emailVal.includes('@')) {
-      setError('Please enter a valid email address.')
+    if (forgot) {
+      const emailVal = String(data.get('email') ?? '').trim()
+      if (!emailVal || !emailVal.includes('@')) {
+        setError('Please enter a valid email address.')
+        return
+      }
+
+      setSubmitting(true)
+      try {
+        const response = await requestPasswordReset({ email: emailVal })
+        setSubmittedEmail(emailVal)
+        setStatusMessage(
+          response?.message ||
+            'If an account with that email exists, a password reset link has been sent.',
+        )
+        setResultState('forgot-sent')
+      } catch (err) {
+        setError(err?.message || 'Unable to process password reset request.')
+      } finally {
+        setSubmitting(false)
+      }
       return
     }
 
-    if (forgot) {
-      setSubmittedEmail(emailVal)
-      setPreviewState('forgot')
+    if (reset) {
+      if (!resetToken) {
+        setError('Password reset token is missing. Please request a new link.')
+        return
+      }
+
+      const passwordVal = String(data.get('password') ?? '')
+      if (!passwordVal) {
+        setError('New password is required.')
+        return
+      }
+      if (passwordVal.length < PASSWORD_MIN_LENGTH) {
+        setError(`Password must be at least ${PASSWORD_MIN_LENGTH} characters.`)
+        return
+      }
+      if (getUtf8ByteLength(passwordVal) > BCRYPT_MAX_BYTES) {
+        setError('Password must not exceed 72 UTF-8 bytes.')
+        return
+      }
+      if (passwordVal !== String(data.get('confirm') ?? '')) {
+        setError('Passwords do not match.')
+        return
+      }
+
+      setSubmitting(true)
+      try {
+        const response = await resetPassword({
+          token: resetToken,
+          password: passwordVal,
+        })
+        // Backend revokes all sessions on reset; clear any in-memory session here too.
+        clearSession()
+        setStatusMessage(
+          response?.message ||
+            'Password reset successful. Please log in with your new password.',
+        )
+        setResultState('reset-done')
+      } catch (err) {
+        setError(err?.message || 'Invalid or expired password reset token.')
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
+
+    const emailVal = String(data.get('email') ?? '').trim()
+    if (!emailVal || !emailVal.includes('@')) {
+      setError('Please enter a valid email address.')
       return
     }
 
@@ -132,24 +200,58 @@ export function AuthPage({ page }) {
             <ArrowLeft size={15} /> Back to home
           </Link>
 
-          {previewState === 'forgot' ? (
+          {resultState === 'forgot-sent' ? (
             <div className="stack" role="status">
               <span className="pill" style={{ alignSelf: 'start' }}>
-                Frontend UI preview
+                Check your email
               </span>
-              <h1>Password recovery preview</h1>
+              <h1>Reset link requested</h1>
               <p className="muted">
-                {`This is the visual confirmation UI for ${submittedEmail || 'your email'}. Password recovery is not implemented yet.`}
+                {statusMessage} ({submittedEmail})
               </p>
               <div className="row" style={{ flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="button secondary"
-                  onClick={() => setPreviewState('none')}
+                  onClick={() => {
+                    setResultState('none')
+                    setError('')
+                  }}
                 >
                   Try another email
                 </button>
                 <Link className="button" to="/login">
+                  Back to log in
+                </Link>
+              </div>
+            </div>
+          ) : resultState === 'reset-done' ? (
+            <div className="stack" role="status">
+              <span className="pill" style={{ alignSelf: 'start' }}>
+                Password updated
+              </span>
+              <h1>You are ready to sign in</h1>
+              <p className="muted">{statusMessage}</p>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <Link className="button" to="/login">
+                  Continue to log in <ArrowRight size={16} />
+                </Link>
+              </div>
+            </div>
+          ) : reset && !resetToken ? (
+            <div className="stack" role="alert">
+              <span className="pill" style={{ alignSelf: 'start' }}>
+                Invalid link
+              </span>
+              <h1>Reset token missing</h1>
+              <p className="muted">
+                This password reset link is incomplete or invalid. Request a new link to continue.
+              </p>
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <Link className="button" to="/forgot-password">
+                  Request a new link <ArrowRight size={16} />
+                </Link>
+                <Link className="button secondary" to="/login">
                   Back to log in
                 </Link>
               </div>
@@ -163,14 +265,18 @@ export function AuthPage({ page }) {
                     ? 'Create your account'
                     : forgot
                       ? 'Forgot your password?'
-                      : 'Welcome back.'}
+                      : reset
+                        ? 'Choose a new password'
+                        : 'Welcome back.'}
                 </h1>
                 <p className="muted">
                   {signup
                     ? 'Start exploring StudyHelp with a little more clarity.'
                     : forgot
-                      ? 'Enter your email to view the frontend recovery confirmation UI.'
-                      : 'Ready to pick up where you left off?'}
+                      ? 'Enter your email address and we will send a 15-minute reset link.'
+                      : reset
+                        ? 'Enter a strong new password (8-72 characters) for your account.'
+                        : 'Ready to pick up where you left off?'}
                 </p>
               </div>
 
@@ -189,33 +295,39 @@ export function AuthPage({ page }) {
                   </label>
                 )}
 
-                <label className="label">
-                  Email address
-                  <input
-                    className="field"
-                    type="email"
-                    name="email"
-                    maxLength={254}
-                    placeholder="you@example.com"
-                    autoComplete="email"
-                    required
-                  />
-                </label>
+                {!reset && (
+                  <label className="label">
+                    Email address
+                    <input
+                      className="field"
+                      type="email"
+                      name="email"
+                      maxLength={254}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      required
+                    />
+                  </label>
+                )}
 
                 {!forgot && (
                   <>
                     <div className="label">
-                      <label htmlFor="auth-password">Password</label>
+                      <label htmlFor="auth-password">
+                        {reset ? 'New password' : 'Password'}
+                      </label>
                       <div className="row" style={{ position: 'relative' }}>
                         <input
                           id="auth-password"
                           className="field"
                           name="password"
                           type={show ? 'text' : 'password'}
-                          minLength={signup ? PASSWORD_MIN_LENGTH : undefined}
+                          minLength={signup || reset ? PASSWORD_MIN_LENGTH : undefined}
                           maxLength={72}
-                          placeholder={signup ? 'At least 8 characters' : 'Enter your password'}
-                          autoComplete={signup ? 'new-password' : 'current-password'}
+                          placeholder={
+                            signup || reset ? 'At least 8 characters' : 'Enter your password'
+                          }
+                          autoComplete={signup || reset ? 'new-password' : 'current-password'}
                           required
                         />
                         <button
@@ -229,9 +341,11 @@ export function AuthPage({ page }) {
                       </div>
                     </div>
 
-                    {signup && (
+                    {(signup || reset) && (
                       <div className="label">
-                        <label htmlFor="auth-confirm-password">Confirm password</label>
+                        <label htmlFor="auth-confirm-password">
+                          {reset ? 'Confirm new password' : 'Confirm password'}
+                        </label>
                         <div className="row" style={{ position: 'relative' }}>
                           <input
                             id="auth-confirm-password"
@@ -262,7 +376,7 @@ export function AuthPage({ page }) {
                       <label className="row small">
                         <input required type="checkbox" /> I agree to create a StudyHelp account.
                       </label>
-                    ) : (
+                    ) : !reset ? (
                       <div className="between small">
                         <label className="row">
                           <input type="checkbox" /> Remember me
@@ -271,7 +385,7 @@ export function AuthPage({ page }) {
                           Forgot password?
                         </Link>
                       </div>
-                    )}
+                    ) : null}
                   </>
                 )}
 
@@ -285,30 +399,30 @@ export function AuthPage({ page }) {
                   {submitting
                     ? signup
                       ? 'Creating account...'
-                      : 'Signing in...'
+                      : forgot
+                        ? 'Sending reset link...'
+                        : reset
+                          ? 'Resetting password...'
+                          : 'Signing in...'
                     : signup
                       ? 'Create account'
                       : forgot
-                        ? 'Preview reset state'
-                        : 'Sign in'}
+                        ? 'Send reset link'
+                        : reset
+                          ? 'Reset password'
+                          : 'Sign in'}
                   <ArrowRight size={16} />
                 </button>
-
-                {forgot && (
-                  <p className="small muted">
-                    Frontend UI only. Password recovery is not connected to the backend yet.
-                  </p>
-                )}
               </form>
 
               <p className="muted small" style={{ marginTop: 22, textAlign: 'center' }}>
-                {signup ? 'Already have an account?' : 'New to StudyHelp?'}{' '}
+                {signup || forgot || reset ? 'Remembered your password?' : 'New to StudyHelp?'}{' '}
                 <Link
-                  to={signup ? '/login' : '/signup'}
+                  to={signup || forgot || reset ? '/login' : '/signup'}
                   onClick={() => setError('')}
                   style={{ color: 'var(--primary)', fontWeight: 700 }}
                 >
-                  {signup ? 'Log in' : 'Sign up'}
+                  {signup || forgot || reset ? 'Log in' : 'Sign up'}
                 </Link>
               </p>
             </>

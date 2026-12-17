@@ -19,6 +19,7 @@ const ROUTE_TITLES = {
   '/login': 'Log in — StudyHelp',
   '/signup': 'Sign up — StudyHelp',
   '/forgot-password': 'Forgot password — StudyHelp',
+  '/reset-password': 'Reset password — StudyHelp',
   '/dashboard': 'Dashboard — StudyHelp',
   '/courses': 'My Courses — StudyHelp',
   '/documents': 'Document Library — StudyHelp',
@@ -179,6 +180,7 @@ export default function App() {
                 }
               />
               <Route path="/forgot-password" element={<AuthPage page="forgot-password" />} />
+              <Route path="/reset-password" element={<AuthPage page="reset-password" />} />
 
               <Route
                 element={
