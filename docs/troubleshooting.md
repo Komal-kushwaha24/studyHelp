@@ -85,7 +85,44 @@ _No issues recorded yet._
 
 ### Upload
 
-_No issues recorded yet._
+#### PDF-UPLOAD-001: Postman `POST /api/documents` returned HTTP `500` due to `SUPABASE_URL` `/rest/v1/` path, bucket name typo (`study-materails`), and silent server-side error handling
+
+1. **Issue ID:** `PDF-UPLOAD-001`
+2. **Feature:** PDF Management — Document Upload API (`POST /api/documents`)
+3. **Problem:** During live Postman testing against `/api/documents`, requests returned HTTP `500` with `{"success": false, "message": "An unexpected error occurred."}` and no diagnostic message appeared in the backend console to explain why Storage failed.
+4. **Error Message:**
+   - Client response: HTTP `500` — `{"success": false, "message": "An unexpected error occurred."}`
+   - Direct Supabase Storage probe with configured `SUPABASE_URL`: `PGRST125 Invalid path specified in request URL`
+   - Direct Supabase Storage probe against root project origin for `study-materials`: `404 Bucket not found` (existing bucket in Supabase Storage was listed as `study-materails`)
+5. **Location:**
+   - [backend/src/config/supabase.js](../backend/src/config/supabase.js) (`validateSupabaseConfig`, `getSupabaseClient`)
+   - [backend/src/controllers/document.controller.js](../backend/src/controllers/document.controller.js) (`uploadDocument`, `deleteDocument`)
+   - [backend/src/middleware/errorHandler.js](../backend/src/middleware/errorHandler.js) (`errorHandler`)
+   - `backend/.env` (`SUPABASE_URL`, unversioned local env file) and Supabase Storage dashboard bucket configuration
+   - Endpoint: `POST /api/documents`
+6. **Root Cause:**
+   - `SUPABASE_URL` in local `backend/.env` included the `/rest/v1/` path (the PostgREST endpoint URL rather than the Supabase project root URL). Because `@supabase/supabase-js` appends `/storage/v1/...` to `SUPABASE_URL`, Storage API requests hit `/rest/v1/storage/v1/...` and failed in PostgREST with `PGRST125`.
+   - When probing the root project origin, the `study-materials` bucket did not exist (`404 Bucket not found`) because the bucket created in Supabase Storage had a spelling mismatch (`study-materails`).
+   - Meanwhile, `validateSupabaseConfig()` only checked `http:`/`https:` protocol and allowed paths on `SUPABASE_URL`, `document.controller.js` discarded `uploadError.message` and `uploadError.statusCode`, and `errorHandler.js` returned HTTP `500` without logging a credential-safe server-side summary.
+7. **Solution:**
+   - Updated `validateSupabaseConfig()` in [backend/src/config/supabase.js](../backend/src/config/supabase.js) to reject non-root paths, query strings, and hashes on `SUPABASE_URL` (`"SUPABASE_URL must be the Supabase project root URL without a path, query, or hash."`) and normalize a trailing slash via `parsed.origin`.
+   - Updated singleton initialization in [backend/src/config/supabase.js](../backend/src/config/supabase.js) to warn safely on startup if Storage config is invalid (so unrelated auth routes and unit tests keep working) while throwing that exact config error when `getSupabaseClient()` is called on document routes.
+   - Updated `uploadDocument` and `deleteDocument` in [backend/src/controllers/document.controller.js](../backend/src/controllers/document.controller.js) to attach Storage `message` and `statusCode` onto the thrown `Error`.
+   - Updated `errorHandler()` in [backend/src/middleware/errorHandler.js](../backend/src/middleware/errorHandler.js) to log `{ method, path, code, statusCode, message }` via `console.error` (never headers, cookies, body, or credentials) before returning the safe HTTP `500` JSON response.
+   - Manual user steps still required outside code: remove `/rest/v1/` from `SUPABASE_URL` in `backend/.env`, and create a private `study-materials` bucket (`20 MB` limit, `application/pdf`) in Supabase Storage (removing or ignoring `study-materails`).
+8. **Files Changed:**
+   - [backend/src/config/supabase.js](../backend/src/config/supabase.js)
+   - [backend/src/controllers/document.controller.js](../backend/src/controllers/document.controller.js)
+   - [backend/src/middleware/errorHandler.js](../backend/src/middleware/errorHandler.js)
+   - [backend/test/supabase-config.test.js](../backend/test/supabase-config.test.js)
+   - [backend/test/documents.test.js](../backend/test/documents.test.js)
+9. **Verification:**
+   - Live diagnostic probe (read-only, secrets redacted) confirmed PostgreSQL connectivity and existence of `public.users` and `public.documents`, while reproducing `PGRST125 Invalid path specified in request URL` from `/rest/v1/` on `SUPABASE_URL` and `404 Bucket not found` for `study-materials` (bucket list showed `study-materails`).
+   - Executed `npm --prefix studyHelp\backend test`: `125` of `125` tests passed (`0` failed), including mocked unit tests for `/rest/v1/` URL rejection, trailing-slash normalization, and Storage error forwarding (`404` `Bucket not found`) with safe HTTP `500` JSON responses.
+   - Live Postman verification of `POST /api/documents` after fixing `backend/.env` and creating the `study-materials` bucket is **Verification pending** (developer must apply the two manual config fixes first).
+10. **Learning:**
+    - `SUPABASE_URL` must always be the bare project origin (`https://<project-ref>.supabase.co`), not the `/rest/v1/` Data API URL.
+    - Never swallow upstream error details completely on the server side: keep HTTP `500` client responses generic, but log non-secret diagnostic fields (`method`, `path`, `code`, `statusCode`, `message`) so Postman failures are immediately actionable.
 
 ### Processing
 

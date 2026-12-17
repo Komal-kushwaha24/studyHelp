@@ -23,6 +23,16 @@ export function errorHandler(error, req, res, next) {
     });
   }
 
+  // Log a safe server-side summary (never headers, cookies, body, or env secrets)
+  // so 500 errors during local/live testing can be diagnosed from terminal logs.
+  console.error("Unhandled request error:", {
+    method: req?.method,
+    path: req?.path,
+    code: error?.code,
+    statusCode: error?.statusCode,
+    message: error?.message || "Unknown error",
+  });
+
   return res.status(500).json({
     success: false,
     message: "An unexpected error occurred.",
