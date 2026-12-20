@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Check, CheckCircle2, ChevronDown, Compass, FileText, GraduationCap, Layers3, Menu, MessageCircle, Play, Plus, Sparkles, Target, TrendingUp, X, Zap, } from 'lucide-react';
 const tools = [
-    { id: 'tutor', label: 'MissTea', icon: MessageCircle },
+    { id: 'tutor', label: 'MissT AI', icon: MessageCircle },
     { id: 'quiz', label: 'Quizzes', icon: Target },
     { id: 'cards', label: 'Flashcards', icon: Layers3 },
     { id: 'insights', label: 'Insights', icon: TrendingUp },
@@ -81,7 +81,7 @@ function TutorPreview() {
         </span>
         <div>
           <div className="nw-answer-label">
-            MISSTEA <span>·</span> YOUR STUDY PARTNER
+            MISST AI <span>·</span> DOCUMENT-GROUNDED ASSISTANT
           </div>
           <p>Think of a neural network like a team of tiny decision-makers.</p>
           <p>
@@ -94,7 +94,7 @@ function TutorPreview() {
         </div>
       </div>
       <div className="nw-chat-input">
-        Ask MissTea a follow-up question...{' '}
+        Ask MissT AI a follow-up question...{' '}
         <span>
           <ArrowUpRight size={14}/>
         </span>
@@ -219,7 +219,7 @@ function ProductWindow() {
               </div>
               <h3>
                 {active === 'tutor'
-            ? 'Meet MissTea'
+            ? 'Meet MissT AI'
             : active === 'quiz'
                 ? 'Practice makes progress'
                 : active === 'cards'
@@ -267,7 +267,7 @@ function Hero() {
             <span>
               <Sparkles size={13}/>
             </span>{' '}
-            YOUR STUDY MATERIAL, GUIDED BY MISSTEA <ArrowUpRight size={13}/>
+            YOUR STUDY MATERIAL, GUIDED BY MISST AI <ArrowUpRight size={13}/>
           </motion.div>
           <motion.h1 variants={rise}>
             Your notes.
@@ -302,7 +302,7 @@ function Hero() {
               <Sparkles size={17}/>
             </span>
             <div>
-              <strong>Ask MissTea</strong>
+              <strong>Ask MissT AI</strong>
               <small>grounded in your course pages</small>
             </div>
             <ArrowUpRight size={14}/>
@@ -355,7 +355,7 @@ function Toolkit() {
               <em>Connect</em> your study flow.
             </>}>
           Instead of scattered PDFs, random search tabs, manual summaries, and guesswork, StudyHelp
-          brings your library, MissTea tutoring, practice, and analytics together.
+          brings your library, MissT AI document Q&A, practice, and progress together.
         </SectionIntro>
 
         <div className="nw-feature-grid">
@@ -364,18 +364,18 @@ function Toolkit() {
               <span className="nw-feature-icon">
                 <Sparkles size={19}/>
               </span>
-              <span className="nw-feature-index">01 / MISSTEA AI TUTOR</span>
+              <span className="nw-feature-index">01 / MISST AI DOCUMENT ASSISTANT</span>
               <h3>
                 Curiosity, meet
                 <br />
-                MissTea.
+                MissT AI.
               </h3>
               <p>
                 Explore clear explanations anchored in your selected documents with source
                 citations and page references.
               </p>
               <Link to="/tutor">
-                Meet MissTea <ArrowUpRight size={16}/>
+                Meet MissT AI <ArrowUpRight size={16}/>
               </Link>
             </div>
             <div className="nw-feature-visual">
@@ -555,7 +555,7 @@ const workflowSteps = [
         n: '02',
         icon: Sparkles,
         title: 'Understand',
-        text: 'Explore structured summaries and document-grounded tutoring with MissTea.',
+        text: 'Explore structured summaries and document-grounded answers with MissT AI.',
     },
     {
         n: '03',
@@ -614,7 +614,7 @@ function Closing() {
             when you <em>get it.</em>
           </h2>
           <p>
-            Explore the StudyHelp frontend UI—from uploaded notes and MissTea to quizzes and learning
+            Explore the StudyHelp frontend UI—from uploaded notes and MissT AI to quizzes and learning
             analytics.
           </p>
           <Link to="/dashboard" className="nw-button nw-button-light">
@@ -657,7 +657,7 @@ function Footer() {
         </div>
         <div className="nw-footer-bottom">
           <span>© 2026 STUDYHELP</span>
-          <span>WITH MISSTEA · PERSONALIZED LEARNING PLATFORM</span>
+          <span>WITH MISST AI · DOCUMENT-GROUNDED LEARNING PLATFORM</span>
           <span>FRONTEND PREVIEW</span>
         </div>
       </div>
@@ -671,7 +671,7 @@ export function PremiumLanding() {
         <div className="nw-marquee" aria-hidden="true">
           <div>
             {Array.from({ length: 2 }, (_, i) => (<span key={i}>
-                UPLOAD YOUR MATERIAL <i>✳</i> UNDERSTAND WITH MISSTEA <i>✳</i> PRACTICE ACTIVELY{' '}
+                UPLOAD YOUR MATERIAL <i>✳</i> UNDERSTAND WITH MISST AI <i>✳</i> PRACTICE ACTIVELY{' '}
                 <i>✳</i> EVALUATE WEAK TOPICS <i>✳</i> IMPROVE EVERY SESSION <i>✳</i>
               </span>))}
           </div>

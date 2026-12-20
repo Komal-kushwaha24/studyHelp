@@ -1,7 +1,7 @@
 export const defaultProfile = {
   name: '',
   email: '',
-  plan: 'Frontend workspace',
+  plan: 'Frontend UI',
 }
 
 export const defaultPreferences = {
@@ -14,12 +14,33 @@ export const defaultPreferences = {
   },
 }
 
+// Mirrors PostgreSQL public.documents CHECK constraint values for teammate integration.
+export const DOCUMENT_STATUSES = ['uploaded', 'processing', 'ready', 'failed']
+export const SUPPORTED_UPLOAD_EXTENSIONS = ['pdf', 'docx', 'txt', 'md']
+export const MAX_UPLOAD_SIZE_BYTES = 20 * 1024 * 1024
+
 export function getLocalIsoDate(timestampMs = Date.now()) {
   const d = new Date(timestampMs)
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+export function normalizeDocumentStatus(status) {
+  const s = String(status ?? '').toLowerCase()
+  if (s === 'ready') return 'ready'
+  if (s === 'failed') return 'failed'
+  if (s === 'processing') return 'processing'
+  return 'uploaded'
+}
+
+export function formatDocumentStatusLabel(status) {
+  const normalized = normalizeDocumentStatus(status)
+  if (normalized === 'ready') return 'Ready'
+  if (normalized === 'failed') return 'Failed'
+  if (normalized === 'processing') return 'Processing'
+  return 'Uploaded'
 }
 
 export function createEmptyCourseContent() {
@@ -44,6 +65,8 @@ export const emptyWorkspaceState = {
   profile: defaultProfile,
   preferences: defaultPreferences,
   theme: 'light',
+  focusedReading: false,
+  notesFontSize: 14,
 }
 
 export function isFlashcardDue(card) {
