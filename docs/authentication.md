@@ -13,9 +13,11 @@
 > password utility, Zod validation modules, user registration API, user login
 > > API (`POST /api/auth/login`), refresh-token rotation API
 > (`POST /api/auth/refresh`), logout API (`POST /api/auth/logout`), Bearer JWT
-> `authenticate` middleware, and `GET /api/auth/me` are implemented. The
-> PostgreSQL pool and transaction helper are implemented locally, while live
-> Supabase connectivity is not verified. Session listing, protected study
+> `authenticate` middleware, `GET /api/auth/me`, and forgot/reset password
+> endpoints (`/api/auth/forgot-password`, `/api/auth/reset-password`) are
+> implemented. The PostgreSQL pool and transaction helper are implemented
+> locally, while live Supabase connectivity and the new `password_reset_tokens`
+> migration execution are not verified. Session listing, protected study
 > feature routes, and Supabase Auth remain NOT IMPLEMENTED.
 
 ## Why authentication needs separate entities

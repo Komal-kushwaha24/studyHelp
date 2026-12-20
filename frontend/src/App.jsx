@@ -47,16 +47,10 @@ const ROUTE_TITLES = {
   '/login': 'Log in — StudyHelp',
   '/signup': 'Sign up — StudyHelp',
   '/forgot-password': 'Forgot password — StudyHelp',
-  '/start': 'Create Study Session — StudyHelp',
-  '/sessions/new': 'Create Study Session — StudyHelp',
-  '/dashboard': 'My Study Sessions — StudyHelp',
-  '/courses': 'My Study Sessions — StudyHelp',
-  '/documents': 'Documents — StudyHelp',
-  '/misst-ai': 'MissT AI — StudyHelp',
-  '/quizzes': 'AI Quizzes — StudyHelp',
-  '/flashcards': 'AI Flashcards — StudyHelp',
-  '/analytics': 'Progress — StudyHelp',
-  '/settings': 'Settings — StudyHelp',
+  '/reset-password': 'Reset password — StudyHelp',
+  '/dashboard': 'Dashboard — StudyHelp',
+  '/courses': 'My Courses — StudyHelp',
+  '/documents': 'Document Library — StudyHelp',
 }
 
 function getRouteTitle(pathname) {
@@ -217,6 +211,7 @@ export default function App() {
                 }
               />
               <Route path="/forgot-password" element={<AuthPage page="forgot-password" />} />
+              <Route path="/reset-password" element={<AuthPage page="reset-password" />} />
 
               {/* Pre-login Mindgrasp-inspired entry screen */}
               <Route element={<WorkspaceLayout />}>

@@ -33,11 +33,11 @@ cd backend
 npm run dev
 ```
 
-The backend listens on port `3000` by default. `npm start` runs it without Node's watch mode. It currently configures CORS (with `credentials: true`) and JSON parsing, and mounts `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, and `GET /api/auth/me`.
+The backend listens on port `3000` by default. `npm start` runs it without Node's watch mode. It currently configures CORS (with `credentials: true`) and JSON parsing, and mounts `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, and `POST /api/auth/reset-password`.
 
 ## Environment configuration
 
-`.env.example` lists the backend settings. Copy it to `backend/.env` when you need to configure them. `PORT`, `CORS_ORIGIN`, `DATABASE_URL`, `BCRYPT_COST`, and `JWT_SECRET` are used by the implemented backend setup and auth endpoints. Supabase and Gemini values are placeholders for future integrations and are not read by application logic.
+`.env.example` lists the backend settings. Copy it to `backend/.env` when you need to configure them. `PORT`, `CORS_ORIGIN`, `DATABASE_URL`, `BCRYPT_COST`, `JWT_SECRET`, `APP_URL`, and optional `SMTP_*` variables (for `nodemailer`) are used by the implemented backend setup and auth endpoints. Supabase and Gemini values are placeholders for future integrations and are not read by application logic.
 
 The optional `VITE_API_BASE_URL` belongs in `frontend/.env` if needed later. Vite exposes variables prefixed with `VITE_` to browser code, so never put service-role keys, Gemini keys, or other secrets in frontend environment variables.
 

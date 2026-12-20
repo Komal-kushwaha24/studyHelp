@@ -143,6 +143,41 @@ export function getCurrentUser(accessToken) {
 }
 
 /**
+ * Request a password reset email for an account. Backend returns a generic
+ * 200 confirmation regardless of whether the email exists.
+ *
+ * @param {{email: string}} input
+ */
+export function requestPasswordReset({ email }) {
+  return requestJson(
+    `${AUTH_API_BASE}/forgot-password`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    },
+    'Unable to send password reset request.',
+  )
+}
+
+/**
+ * Complete a password reset using the opaque token from the email link.
+ *
+ * @param {{token: string, password: string}} input
+ */
+export function resetPassword({ token, password }) {
+  return requestJson(
+    `${AUTH_API_BASE}/reset-password`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, password }),
+    },
+    'Unable to reset password.',
+  )
+}
+
+/**
  * Execute an authenticated API request using the in-memory access token.
  * If the server responds with HTTP 401, refreshes once via the single-flight
  * refresh mechanism and retries the original request a single time.

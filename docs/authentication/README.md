@@ -16,8 +16,9 @@ this repository.
 | Login | Implemented (`POST /api/auth/login`) |
 | JWT access tokens | Implemented (15-min `HS256` signing and verification in `tokens.js`) |
 | Refresh tokens and rotation endpoints | Implemented (`POST /api/auth/refresh`) |
-| Session management | Login creation, refresh updates/revocation, and `POST /api/auth/logout` implemented; session listing NOT IMPLEMENTED |
+| Session management | Login creation, refresh updates/revocation, `POST /api/auth/logout`, and reset global revocation implemented; session listing NOT IMPLEMENTED |
 | Authentication middleware | Implemented (`authenticate` middleware protecting `GET /api/auth/me`) |
+| Password reset | Implemented (`POST /api/auth/forgot-password` and `POST /api/auth/reset-password`; migration execution pending) |
 
 ## Documentation map
 
@@ -45,7 +46,9 @@ this repository.
     grounded in the current repository.
 13. [Frontend Integration](13-frontend-integration.md) - React auth context,
     Vite `/api` proxy, single-flight refresh, and future Vercel + Render steps.
-14. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
+14. [Password Reset](14-password-reset.md) - forgot/reset password flow,
+    15-minute single-use tokens, nodemailer, rate limiting, and session revocation.
+15. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
     central troubleshooting log.
 
 ## Architecture overview
