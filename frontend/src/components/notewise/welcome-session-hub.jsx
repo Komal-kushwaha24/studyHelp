@@ -9,21 +9,15 @@ import {
   Type,
   Upload,
 } from 'lucide-react'
-import { MAX_UPLOAD_SIZE_BYTES, getLocalIsoDate } from '@/lib/defaults'
+import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/defaults'
+import { formatDocumentSize, toSessionDocumentEntry } from '@/lib/documents-api'
 import { useAppState } from './app-state'
 import { useAuth } from './auth-context'
-
-function formatFileSize(bytes) {
-  if (bytes < 1024 * 1024) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`
-  }
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
+import { useDocuments } from './documents-context'
 
 /**
- * UI-only PDF selection validator.
+ * Validate a selected PDF file in the UI before uploading to the backend.
  * Checks extension, non-empty size, 20 MB cap, and duplicates inside the selection queue.
- * Does NOT read bytes, upload to Supabase Storage, or parse PDFs.
  */
 export function validatePdfSelectionUi(file, existingKeys = new Set()) {
   if (!file) return { ok: false, error: 'No file selected.' }
@@ -61,6 +55,7 @@ export function CreateStudySessionFlow() {
   const navigate = useNavigate()
   const { createCourse, addDocument } = useAppState()
   const { status } = useAuth()
+  const { uploadPdf } = useDocuments()
   const isAuthenticated = status === 'authenticated'
   const fileInputRef = useRef(null)
 
@@ -72,6 +67,7 @@ export function CreateStudySessionFlow() {
   const [pastedText, setPastedText] = useState('')
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
 
   function handleSelectPdfFiles(fileList) {
     setError('')
@@ -95,8 +91,9 @@ export function CreateStudySessionFlow() {
         sourceType: 'pdf',
         name: file.name,
         type: 'PDF',
-        size: formatFileSize(file.size),
+        size: formatDocumentSize(file.size),
         sizeBytes: file.size,
+        rawFile: file,
       })
     }
 
@@ -131,8 +128,9 @@ export function CreateStudySessionFlow() {
     setPastedText('')
   }
 
-  function handleContinueToWorkspace(e) {
+  async function handleContinueToWorkspace(e) {
     e.preventDefault()
+    if (submitting) return
     setError('')
 
     const title = sessionTitle.trim()
@@ -146,30 +144,48 @@ export function CreateStudySessionFlow() {
       return
     }
 
-    // TODO(backend): Replace local state calls with POST /api/courses and teammate's
-    // POST /api/documents upload endpoint once merged.
-    const createdCourse = createCourse({
-      name: title,
-      description: description.trim() || 'Study session workspace.',
-    })
+    const pdfItems = selectedMaterials.filter((item) => item.sourceType === 'pdf')
+    const textItems = selectedMaterials.filter((item) => item.sourceType === 'text')
 
-    for (const item of selectedMaterials) {
-      addDocument(createdCourse.id, {
-        name: item.name,
-        type: item.type,
-        sourceType: item.sourceType,
-        size: item.size,
-        sizeBytes: item.sizeBytes,
-        date: getLocalIsoDate(),
-        lastOpened: 'Not opened yet',
-        // Honest metadata state: PDFs are NEVER uploaded or marked Ready here.
-        status: 'uploaded',
-        uploadPending: item.sourceType === 'pdf',
-        rawText: item.sourceType === 'text' ? item.rawText : '',
+    setSubmitting(true)
+    try {
+      const uploadedDocs = []
+      for (const item of pdfItems) {
+        const uploaded = await uploadPdf({ file: item.rawFile })
+        if (uploaded) {
+          uploadedDocs.push(uploaded)
+        }
+      }
+
+      const createdSession = createCourse({
+        name: title,
+        description: description.trim() || 'Study session workspace.',
       })
-    }
 
-    navigate(`/courses/${encodeURIComponent(createdCourse.id)}/original`)
+      for (const doc of uploadedDocs) {
+        addDocument(createdSession.id, toSessionDocumentEntry(doc))
+      }
+
+      for (const item of textItems) {
+        addDocument(createdSession.id, {
+          name: item.name,
+          type: item.type,
+          sourceType: 'text',
+          size: item.size,
+          sizeBytes: item.sizeBytes,
+          date: new Date().toISOString().slice(0, 10),
+          lastOpened: 'Not opened yet',
+          status: 'uploaded',
+          rawText: item.rawText,
+        })
+      }
+
+      navigate(`/courses/${encodeURIComponent(createdSession.id)}/original`)
+    } catch (err) {
+      setError(err?.message || 'Failed to upload PDF. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -235,7 +251,7 @@ export function CreateStudySessionFlow() {
                 <Upload size={22} />
               </span>
               <strong>Upload PDF</strong>
-              <span className="tiny muted">File selection UI only</span>
+              <span className="tiny muted">Max 20 MB per file</span>
             </button>
 
             <button
@@ -280,7 +296,7 @@ export function CreateStudySessionFlow() {
               <Upload size={22} style={{ color: 'var(--primary)', margin: '0 auto 8px' }} />
               <strong>Choose PDF file(s)</strong>
               <p className="tiny muted" style={{ marginTop: 4 }}>
-                UI selection only (max 20 MB per PDF) — no upload or processing runs here.
+                Uploaded to your Documents library (max 20 MB per PDF)
               </p>
               <input
                 ref={fileInputRef}
@@ -356,7 +372,7 @@ export function CreateStudySessionFlow() {
                   </div>
                   <div className="row" style={{ gap: 8 }}>
                     <span className="pill">
-                      {item.sourceType === 'pdf' ? 'Not uploaded (UI only)' : 'Added text'}
+                      {item.sourceType === 'pdf' ? 'Ready to upload' : 'Added text'}
                     </span>
                     <button
                       type="button"
@@ -392,8 +408,12 @@ export function CreateStudySessionFlow() {
               Already have an account? Log in
             </Link>
           )}
-          <button type="submit" className="button">
-            {isAuthenticated ? 'Continue to Study Workspace' : 'Sign up to continue'}{' '}
+          <button type="submit" className="button" disabled={submitting}>
+            {submitting
+              ? 'Uploading PDF(s)...'
+              : isAuthenticated
+                ? 'Continue to Study Workspace'
+                : 'Sign up to continue'}{' '}
             <ArrowRight size={15} />
           </button>
         </div>

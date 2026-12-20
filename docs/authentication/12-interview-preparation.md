@@ -4,6 +4,10 @@ This guide covers StudyHelp's actual authentication implementation with
 **in-depth, scenario-based interview questions and answers** grounded directly in
 the repository's code, database constraints, middleware, and React frontend.
 
+> For a project-wide interview guide covering every StudyHelp feature (architecture,
+> auth, frontend integration, and PDF upload/management), see
+> [General Interview Preparation Guide](../interview-preparation.md).
+
 ## Current implementation status
 
 | Area | Interview-safe answer |

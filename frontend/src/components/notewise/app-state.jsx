@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, } from 'react';
-import { createEmptyCourseContent, defaultPreferences, defaultProfile, emptyWorkspaceState, getLocalIsoDate, } from '@/lib/defaults';
+import { createEmptyCourseContent, createEmptyDocumentSession, defaultPreferences, defaultProfile, emptyWorkspaceState, getLocalIsoDate, } from '@/lib/defaults';
 const STORAGE_KEY = 'studyhelp-workspace-v2';
 const AppStateContext = createContext(null);
 function mergeSavedState(raw) {
@@ -29,9 +29,25 @@ function mergeSavedState(raw) {
             }
             : createEmptyCourseContent();
     }
+    const rawSessions = parsed.documentSessions && typeof parsed.documentSessions === 'object'
+        ? parsed.documentSessions
+        : {};
+    const documentSessions = {};
+    for (const [docKey, rawSession] of Object.entries(rawSessions)) {
+        if (!rawSession || typeof rawSession !== 'object')
+            continue;
+        documentSessions[docKey] = {
+            activeTab: rawSession.activeTab === 'notes' ? 'notes' : 'original',
+            notesStatus: rawSession.notesStatus === 'generated' ? 'generated' : 'idle',
+            messages: Array.isArray(rawSession.messages) ? rawSession.messages : [],
+            lastActivity: typeof rawSession.lastActivity === 'string' ? rawSession.lastActivity : '',
+        };
+    }
     return {
         courses,
         courseContents,
+        documentSessions,
+        activeDocumentId: typeof parsed.activeDocumentId === 'string' ? parsed.activeDocumentId : '',
         quizzes: Array.isArray(parsed.quizzes) ? parsed.quizzes : [],
         quizAttempts: Array.isArray(parsed.quizAttempts) ? parsed.quizAttempts : [],
         flashcardDecks: Array.isArray(parsed.flashcardDecks) ? parsed.flashcardDecks : [],
@@ -255,6 +271,50 @@ export function AppStateProvider({ children }) {
                         documents: content.documents.map((doc) => doc.id === docId ? { ...doc, name: trimmed } : doc),
                     },
                 },
+            };
+        });
+    }, []);
+    const syncBackendDocumentTitle = useCallback((backendDocId, newTitle) => {
+        const trimmed = typeof newTitle === 'string' ? newTitle.trim() : '';
+        if (!trimmed || !backendDocId)
+            return;
+        writeStore((prev) => {
+            const nextContents = {};
+            for (const [cId, content] of Object.entries(prev.courseContents)) {
+                nextContents[cId] = {
+                    ...content,
+                    documents: (content.documents ?? []).map((doc) => doc.id === backendDocId || doc.backendDocumentId === backendDocId
+                        ? { ...doc, name: trimmed }
+                        : doc),
+                };
+            }
+            return { ...prev, courseContents: nextContents };
+        });
+    }, []);
+    const removeBackendDocumentLinks = useCallback((backendDocId) => {
+        if (!backendDocId)
+            return;
+        writeStore((prev) => {
+            const nextContents = {};
+            const docCountByCourse = {};
+            for (const [cId, content] of Object.entries(prev.courseContents)) {
+                const filtered = (content.documents ?? []).filter((doc) => doc.id !== backendDocId && doc.backendDocumentId !== backendDocId);
+                docCountByCourse[cId] = filtered.length;
+                nextContents[cId] = {
+                    ...content,
+                    documents: filtered,
+                };
+            }
+            const restSessions = { ...(prev.documentSessions ?? {}) };
+            delete restSessions[backendDocId];
+            return {
+                ...prev,
+                courses: prev.courses.map((course) => docCountByCourse[course.id] !== undefined
+                    ? { ...course, documents: docCountByCourse[course.id] }
+                    : course),
+                courseContents: nextContents,
+                documentSessions: restSessions,
+                activeDocumentId: prev.activeDocumentId === backendDocId ? '' : prev.activeDocumentId,
             };
         });
     }, []);
@@ -714,6 +774,90 @@ export function AppStateProvider({ children }) {
             };
         });
     }, []);
+    const appendDocumentSessionMessage = useCallback((sessionKey, message) => {
+        if (!sessionKey || !message)
+            return;
+        writeStore((prev) => {
+            const current = prev.documentSessions?.[sessionKey] ?? createEmptyDocumentSession();
+            const nextId = message.id ?? `${sessionKey}-msg-${current.messages.length + 1}-${Date.now()}`;
+            return {
+                ...prev,
+                documentSessions: {
+                    ...(prev.documentSessions ?? {}),
+                    [sessionKey]: {
+                        ...current,
+                        lastActivity: getLocalIsoDate(),
+                        messages: [...current.messages, { ...message, id: nextId }],
+                    },
+                },
+            };
+        });
+    }, []);
+    const clearDocumentSessionMessages = useCallback((sessionKey) => {
+        if (!sessionKey)
+            return;
+        writeStore((prev) => {
+            const current = prev.documentSessions?.[sessionKey] ?? createEmptyDocumentSession();
+            return {
+                ...prev,
+                documentSessions: {
+                    ...(prev.documentSessions ?? {}),
+                    [sessionKey]: {
+                        ...current,
+                        messages: [],
+                    },
+                },
+            };
+        });
+    }, []);
+    const setDocumentSessionTab = useCallback((sessionKey, tab) => {
+        if (!sessionKey)
+            return;
+        const normalizedTab = tab === 'notes' ? 'notes' : 'original';
+        writeStore((prev) => {
+            const current = prev.documentSessions?.[sessionKey] ?? createEmptyDocumentSession();
+            if (current.activeTab === normalizedTab)
+                return prev;
+            return {
+                ...prev,
+                documentSessions: {
+                    ...(prev.documentSessions ?? {}),
+                    [sessionKey]: {
+                        ...current,
+                        activeTab: normalizedTab,
+                        lastActivity: getLocalIsoDate(),
+                    },
+                },
+            };
+        });
+    }, []);
+    const setDocumentSessionNotesStatus = useCallback((sessionKey, nextStatus) => {
+        if (!sessionKey)
+            return;
+        const normalized = nextStatus === 'generated' ? 'generated' : 'idle';
+        writeStore((prev) => {
+            const current = prev.documentSessions?.[sessionKey] ?? createEmptyDocumentSession();
+            return {
+                ...prev,
+                documentSessions: {
+                    ...(prev.documentSessions ?? {}),
+                    [sessionKey]: {
+                        ...current,
+                        notesStatus: normalized,
+                        lastActivity: getLocalIsoDate(),
+                    },
+                },
+            };
+        });
+    }, []);
+    const setActiveDocumentId = useCallback((docId) => {
+        const nextId = typeof docId === 'string' ? docId : '';
+        writeStore((prev) => {
+            if (prev.activeDocumentId === nextId)
+                return prev;
+            return { ...prev, activeDocumentId: nextId };
+        });
+    }, []);
     const updateProfile = useCallback((input) => {
         writeStore((prev) => ({
             ...prev,
@@ -756,6 +900,8 @@ export function AppStateProvider({ children }) {
         createCourse,
         addDocument,
         renameDocument,
+        syncBackendDocumentTitle,
+        removeBackendDocumentLinks,
         markDocumentOpened,
         removeDocument,
         setFocusedReading,
@@ -777,6 +923,11 @@ export function AppStateProvider({ children }) {
         deleteTutorConversation,
         setTutorConversationContext,
         appendTutorMessage,
+        appendDocumentSessionMessage,
+        clearDocumentSessionMessages,
+        setDocumentSessionTab,
+        setDocumentSessionNotesStatus,
+        setActiveDocumentId,
         updateProfile,
         updatePreferences,
         setTheme,
@@ -790,6 +941,8 @@ export function AppStateProvider({ children }) {
         createCourse,
         addDocument,
         renameDocument,
+        syncBackendDocumentTitle,
+        removeBackendDocumentLinks,
         markDocumentOpened,
         removeDocument,
         setFocusedReading,
@@ -811,6 +964,11 @@ export function AppStateProvider({ children }) {
         deleteTutorConversation,
         setTutorConversationContext,
         appendTutorMessage,
+        appendDocumentSessionMessage,
+        clearDocumentSessionMessages,
+        setDocumentSessionTab,
+        setDocumentSessionNotesStatus,
+        setActiveDocumentId,
         updateProfile,
         updatePreferences,
         setTheme,

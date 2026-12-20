@@ -2,12 +2,15 @@ import { useCallback, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Eye, EyeOff, FileText, PanelRightOpen, Plus } from 'lucide-react'
 import { EmptyState, LoadingState } from '@/components/ui'
+import { toSessionDocumentEntry } from '@/lib/documents-api'
 import { useAppState } from './app-state'
 import { CourseWorkspaceProvider, useCourseWorkspace } from './course-workspace-context'
-import { AddSourcesModal } from './documents-pages'
+import { useDocuments } from './documents-context'
+import { AddSourcesModal, PdfStudySessionWorkspace } from './documents-pages'
 import { MissTAIPanel } from './misst-ai-panel'
+import { NotesTab } from './notes-tab'
 import { PdfViewer } from './pdf-viewer'
-import { CourseTabs, NotFoundCard, PageHeader } from './shared'
+import { CourseTabs, NotFoundCard } from './shared'
 
 function getActiveSection(pathname, courseId) {
   const base = `/courses/${encodeURIComponent(courseId)}`
@@ -116,6 +119,11 @@ export function CourseShell({ courseId, children }) {
 
   const activeTab = getActiveSection(pathname, course.id)
   const isAllSelected = selectedDocumentIds.length === 0
+  const activeDoc =
+    (selectedDocumentIds.length === 1
+      ? docs.find((d) => d.id === selectedDocumentIds[0])
+      : docs[0]) || null
+  const activeSessionKey = activeDoc ? activeDoc.backendDocumentId || activeDoc.id : course.id
 
   return (
     <CourseWorkspaceProvider value={contextValue}>
@@ -156,8 +164,17 @@ export function CourseShell({ courseId, children }) {
 
         <div className={`course-split ${focusedReading ? 'course-split--focused' : ''}`}>
           <div className="course-split-main stack" style={{ gap: 14, minWidth: 0 }}>
-            {docs.length > 0 && (
-              <div className="source-pills" aria-label="Select study session materials">
+            <div className="source-pills" aria-label="Select study session materials">
+              <button
+                type="button"
+                className="source-pill source-pill--icon"
+                title="Add study material"
+                aria-label="Add study material"
+                onClick={() => setImportOpen(true)}
+              >
+                <Plus size={14} />
+              </button>
+              {docs.length > 1 && (
                 <button
                   type="button"
                   className={`source-pill ${isAllSelected ? 'active' : ''}`}
@@ -165,30 +182,35 @@ export function CourseShell({ courseId, children }) {
                 >
                   All Material ({docs.length})
                 </button>
-                {docs.map((doc) => {
-                  const selected = selectedDocumentIds.includes(doc.id)
-                  return (
-                    <button
-                      key={doc.id}
-                      type="button"
-                      className={`source-pill ${selected ? 'active' : ''}`}
-                      onClick={() => setSelectedDocumentIds([doc.id])}
-                    >
-                      <span className="truncate" style={{ maxWidth: 180 }}>
-                        {doc.name}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+              )}
+              {docs.map((doc) => {
+                const selected =
+                  selectedDocumentIds.includes(doc.id) || (docs.length === 1 && isAllSelected)
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    className={`source-pill ${selected ? 'active' : ''}`}
+                    onClick={() => setSelectedDocumentIds([doc.id])}
+                  >
+                    <FileText size={13} />
+                    <span className="truncate" style={{ maxWidth: 180 }}>
+                      {doc.name}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
 
             {children}
           </div>
 
           {!focusedReading ? (
             <MissTAIPanel
+              key={activeSessionKey}
+              sessionKey={activeSessionKey}
               courseName={course.name}
+              activeDocName={activeDoc?.name || ''}
               selectedCount={selectedDocumentIds.length}
               totalCount={docs.length}
               onViewSource={jumpToSource}
@@ -203,7 +225,7 @@ export function CourseShell({ courseId, children }) {
               style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 30 }}
               onClick={() => setFocusedReading(false)}
             >
-              <Eye size={14} /> Open MissT AI
+              <Eye size={14} /> Open MissT Tutor
             </button>
           )}
         </div>
@@ -229,7 +251,7 @@ export function OriginalContentTab() {
       <EmptyState
         icon={<FileText size={24} />}
         title="No study material added yet"
-        description="Attach PDF metadata (UI only) or paste study text to view it inside this study session."
+        description="Upload a PDF, attach an existing document from your library, or paste study text to view it inside this study session."
         action={
           <button type="button" className="button small-button" onClick={openImportModal}>
             <Plus size={14} /> Add study material
@@ -242,7 +264,9 @@ export function OriginalContentTab() {
   const activeDoc =
     selectedDocumentIds.length === 1
       ? docs.find((d) => d.id === selectedDocumentIds[0])
-      : null
+      : docs.length === 1
+        ? docs[0]
+        : null
 
   if (activeDoc) {
     return <PdfViewer doc={activeDoc} />
@@ -257,7 +281,11 @@ export function OriginalContentTab() {
               <FileText size={18} />
             </span>
             <span className="pill">
-              {doc.sourceType === 'text' ? 'Pasted text' : 'Pending upload'}
+              {doc.sourceType === 'text'
+                ? 'Pasted text'
+                : doc.uploadPending && !doc.backendDocumentId
+                  ? 'Not uploaded'
+                  : doc.status || 'uploaded'}
             </span>
           </div>
 
@@ -282,46 +310,40 @@ export function OriginalContentTab() {
       <button type="button" className="source-card-import" onClick={openImportModal}>
         <Plus size={22} style={{ color: 'var(--primary)' }} />
         <strong className="small">Add study material</strong>
-        <span className="tiny muted">Upload PDF (UI) or Paste Text</span>
+        <span className="tiny muted">Upload PDF, Reuse Library, or Paste Text</span>
       </button>
     </div>
   )
 }
 
+export function CourseNotesTab() {
+  const { course, docs, selectedDocumentIds } = useCourseWorkspace()
+  const activeDoc =
+    (selectedDocumentIds.length === 1
+      ? docs.find((d) => d.id === selectedDocumentIds[0])
+      : docs[0]) || null
+  const sessionKey = activeDoc ? activeDoc.backendDocumentId || activeDoc.id : course.id
+
+  return <NotesTab key={sessionKey} sessionKey={sessionKey} docName={activeDoc?.name || course.name} />
+}
+
 export function StandaloneMissTAIPage() {
-  const { courses, courseContents } = useAppState()
-  const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id ?? '')
-  const selectedCourse = courses.find((c) => c.id === selectedCourseId)
-  const docs = selectedCourseId ? courseContents[selectedCourseId]?.documents ?? [] : []
+  const { documents, isLoading } = useDocuments()
+  const { activeDocumentId, setActiveDocumentId } = useAppState()
+
+  const resolvedDoc =
+    documents.find((d) => d.id === activeDocumentId) || documents[0] || null
+
+  if (isLoading && !resolvedDoc) {
+    return <LoadingState label="Loading study session..." rows={4} />
+  }
 
   return (
-    <div className="reveal stack" style={{ gap: 18 }}>
-      <PageHeader
-        title="MissT AI"
-        description="Document-grounded assistant UI scoped to your selected study session. Backend RAG connects later."
-      />
-      {courses.length > 0 && (
-        <div className="card panel row" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <strong className="small">Study session:</strong>
-          <select
-            className="field"
-            style={{ width: 'auto', minWidth: 220 }}
-            value={selectedCourseId}
-            onChange={(e) => setSelectedCourseId(e.target.value)}
-          >
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      <MissTAIPanel
-        courseName={selectedCourse?.name ?? ''}
-        selectedCount={docs.length}
-        totalCount={docs.length}
-      />
-    </div>
+    <PdfStudySessionWorkspace
+      activeDoc={resolvedDoc ? toSessionDocumentEntry(resolvedDoc) : null}
+      pillDocuments={resolvedDoc ? [resolvedDoc] : []}
+      linkMode="callback"
+      onSelectDocId={(id) => setActiveDocumentId?.(id)}
+    />
   )
 }
