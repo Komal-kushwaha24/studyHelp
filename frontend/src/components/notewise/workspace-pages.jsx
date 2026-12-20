@@ -1,5 +1,5 @@
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -8,14 +8,13 @@ import {
   Layers3,
   Network,
   Plus,
-  Search,
   Target,
-  X,
 } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui'
 import { calculateLearningOverview } from '@/lib/analytics-engine'
 import { useAppState } from './app-state'
-import { Modal, PageHeader } from './shared'
+import { useDocuments } from './documents-context'
+import { PageHeader } from './shared'
 
 const icons = {
   network: Network,
@@ -58,10 +57,11 @@ export function CourseCard({ course }) {
  */
 export function Dashboard() {
   const state = useAppState()
-  const { courses, hydrated, flashcardDecks } = state
+  const { courses, documentSessions, hydrated, flashcardDecks } = state
+  const { documents: uploadedDocuments } = useDocuments()
   const overview = calculateLearningOverview(state)
-  // TODO(backend): Wire API load failure message here once GET /api/courses is connected.
   const [loadError, setLoadError] = useState('')
+  const hasAnySession = courses.length > 0 || uploadedDocuments.length > 0
 
   if (!hydrated) {
     return <LoadingState label="Loading your study sessions..." rows={4} />
@@ -85,7 +85,7 @@ export function Dashboard() {
     <div className="reveal stack" style={{ gap: 22 }}>
       <PageHeader
         title="My Study Sessions"
-        description="Each study session is a course workspace uniting your materials, AI tools, and MissT AI."
+        description="Organize your study sessions and switch between your uploaded documents, notes, and MissT AI."
         action={
           <Link to="/sessions/new" className="button">
             <Plus size={16} /> Create New Study Session
@@ -93,11 +93,11 @@ export function Dashboard() {
         }
       />
 
-      {courses.length === 0 ? (
+      {!hasAnySession ? (
         <EmptyState
           icon={<BookOpen size={24} />}
           title="No study sessions yet"
-          description="Create your first study session to attach PDF metadata or pasted notes and explore the 5-tab workspace."
+          description="Create a study session or upload a PDF in Documents to open Original Document, AI Notes, and MissT Tutor."
           action={
             <Link to="/sessions/new" className="button">
               <Plus size={15} /> Create New Study Session
@@ -109,23 +109,23 @@ export function Dashboard() {
           <div className="grid grid-4">
             <div className="card stat-card">
               <div className="between">
+                <span className="muted small">PDF Sessions</span>
+                <span className="stat-icon">
+                  <FileText size={17} />
+                </span>
+              </div>
+              <strong>{uploadedDocuments.length}</strong>
+              <span className="tiny muted">Synced in sidebar Recents</span>
+            </div>
+            <div className="card stat-card">
+              <div className="between">
                 <span className="muted small">Study Sessions</span>
                 <span className="stat-icon">
                   <BookOpen size={17} />
                 </span>
               </div>
               <strong>{overview.totalCoursesCount}</strong>
-              <span className="tiny muted">Saved in frontend state</span>
-            </div>
-            <div className="card stat-card">
-              <div className="between">
-                <span className="muted small">Study Material</span>
-                <span className="stat-icon">
-                  <FileText size={17} />
-                </span>
-              </div>
-              <strong>{overview.totalDocumentsCount}</strong>
-              <span className="tiny muted">PDF metadata &amp; pasted text</span>
+              <span className="tiny muted">Saved locally</span>
             </div>
             <div className="card stat-card">
               <div className="between">
@@ -149,185 +149,80 @@ export function Dashboard() {
             </div>
           </div>
 
-          <div className="card panel stack" style={{ gap: 16 }}>
-            <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
-              <div>
-                <h2 className="section-title">Active sessions</h2>
-                <p className="small muted">Select any session to open its 5-tab workspace.</p>
+          {uploadedDocuments.length > 0 && (
+            <div className="card panel stack" style={{ gap: 16 }}>
+              <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h2 className="section-title">PDF Study Sessions</h2>
+                  <p className="small muted">
+                    Click any PDF to resume its Original Document, AI Notes, and MissT Tutor session.
+                  </p>
+                </div>
+                <Link to="/documents" className="button secondary small-button">
+                  Manage PDFs <ArrowRight size={14} />
+                </Link>
               </div>
-              <Link to="/courses" className="button secondary small-button">
-                Manage all <ArrowRight size={14} />
-              </Link>
+              <div className="grid grid-3">
+                {uploadedDocuments.map((doc) => {
+                  const session = documentSessions?.[doc.id]
+                  const msgCount = session?.messages?.length ?? 0
+                  const hasNotes = session?.notesStatus === 'generated'
+                  return (
+                    <Link
+                      key={doc.id}
+                      to={`/documents/${encodeURIComponent(doc.id)}`}
+                      className="card course-card"
+                    >
+                      <div className="between">
+                        <div className="course-icon">
+                          <FileText size={20} />
+                        </div>
+                        <span className="pill">{hasNotes ? 'Notes ready' : 'PDF session'}</span>
+                      </div>
+                      <div>
+                        <h3 className="truncate">{doc.title}</h3>
+                        <p className="truncate" style={{ marginTop: 5 }}>
+                          {doc.original_filename}
+                        </p>
+                      </div>
+                      <div className="row muted small" style={{ flexWrap: 'wrap' }}>
+                        <span>{msgCount} MissT chat{msgCount === 1 ? '' : 's'}</span>
+                        <span>·</span>
+                        <span>{hasNotes ? 'AI Notes saved' : 'No notes yet'}</span>
+                      </div>
+                      <div
+                        className="between small"
+                        style={{ color: 'var(--primary)', fontWeight: 700, marginTop: 'auto' }}
+                      >
+                        Resume session <ArrowRight size={15} />
+                      </div>
+                    </Link>
+                  )
+                })}
+              </div>
             </div>
-            <div className="grid grid-3">
-              {courses.map((course) => (
-                <CourseCard key={course.id} course={course} />
-              ))}
+          )}
+
+          {courses.length > 0 && (
+            <div className="card panel stack" style={{ gap: 16 }}>
+              <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h2 className="section-title">Active study sessions</h2>
+                  <p className="small muted">Select any session to open Original Document, AI Notes, and MissT Tutor.</p>
+                </div>
+                <Link to="/documents" className="button secondary small-button">
+                  All documents <ArrowRight size={14} />
+                </Link>
+              </div>
+              <div className="grid grid-3">
+                {courses.map((course) => (
+                  <CourseCard key={course.id} course={course} />
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
     </div>
-  )
-}
-
-export function Courses() {
-  const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const urlQuery = searchParams.get('q') ?? ''
-  const { courses, hydrated, createCourse, searchSyncSeq, bumpSearchSync } = useAppState()
-  const [draft, setDraft] = useState(null)
-  const [sort, setSort] = useState('recent')
-  const [modal, setModal] = useState(false)
-  const query =
-    draft && draft.url === urlQuery && draft.seq === searchSyncSeq ? draft.text : urlQuery
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    const list = q
-      ? courses.filter((c) => `${c.name} ${c.description}`.toLowerCase().includes(q))
-      : courses
-    return sort === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name)) : list
-  }, [courses, query, sort])
-
-  function clearSearch() {
-    bumpSearchSync()
-    setDraft({ url: urlQuery, seq: searchSyncSeq, text: '' })
-    if (urlQuery) navigate('/courses', { replace: true })
-  }
-
-  if (!hydrated) {
-    return <LoadingState label="Loading courses..." rows={3} />
-  }
-
-  return (
-    <>
-      <PageHeader
-        title="My Study Sessions"
-        description="Courses and Study Sessions represent the same workspace entity in StudyHelp."
-        action={
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="button secondary small-button" onClick={() => setModal(true)}>
-              Quick create
-            </button>
-            <Link to="/sessions/new" className="button">
-              <Plus size={16} /> Create New Study Session
-            </Link>
-          </div>
-        }
-      />
-
-      <div className="card panel between" style={{ marginBottom: 20, flexWrap: 'wrap' }}>
-        <div>
-          <strong>All sessions</strong>
-          <p className="small muted">
-            {courses.length} session{courses.length === 1 ? '' : 's'} (local frontend state)
-          </p>
-        </div>
-        <div className="row" style={{ flexWrap: 'wrap' }}>
-          <div className="top-search">
-            <Search size={16} />
-            <input
-              aria-label="Search study sessions"
-              placeholder="Search sessions..."
-              value={query}
-              onChange={(e) => {
-                const next = e.target.value
-                setDraft({ url: urlQuery, seq: searchSyncSeq, text: next })
-                if (!next && urlQuery) {
-                  bumpSearchSync()
-                  navigate('/courses', { replace: true })
-                }
-              }}
-            />
-            {query && (
-              <button
-                type="button"
-                className="search-clear"
-                aria-label="Clear search"
-                onClick={clearSearch}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-          <select
-            aria-label="Sort sessions"
-            className="field"
-            style={{ width: 150 }}
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-          >
-            <option value="recent">Recently created</option>
-            <option value="name">Name A–Z</option>
-          </select>
-        </div>
-      </div>
-
-      {filtered.length ? (
-        <div className="grid grid-3">
-          {filtered.map((course) => (
-            <CourseCard key={course.id} course={course} />
-          ))}
-        </div>
-      ) : (
-        <EmptyState
-          icon={<Search size={22} />}
-          title={courses.length === 0 ? 'No study sessions yet' : 'No sessions match your search'}
-          description={
-            courses.length === 0
-              ? 'Start the guided flow to name a session and add PDF metadata or pasted text.'
-              : 'Try another search keyword or clear the filter.'
-          }
-          action={
-            <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
-              {query && (
-                <button type="button" className="button secondary small-button" onClick={clearSearch}>
-                  Clear search
-                </button>
-              )}
-              <Link to="/sessions/new" className="button small-button">
-                <Plus size={14} /> Create New Study Session
-              </Link>
-            </div>
-          }
-        />
-      )}
-
-      {modal && (
-        <Modal title="Quick create session" onClose={() => setModal(false)}>
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const data = new FormData(e.currentTarget)
-              const name = String(data.get('name') ?? '').trim()
-              const description = String(data.get('description') ?? '').trim()
-              if (!name) return
-              const created = createCourse({ name, description })
-              if (query.trim() || urlQuery) clearSearch()
-              setModal(false)
-              navigate(`/courses/${encodeURIComponent(created.id)}/original`)
-            }}
-          >
-            <label className="label">
-              Study session title
-              <input className="field" name="name" required placeholder="e.g. Operating Systems" />
-            </label>
-            <label className="label">
-              Description (optional)
-              <textarea
-                className="field"
-                name="description"
-                placeholder="What subject or topics will you study here?"
-              />
-            </label>
-            <button type="submit" className="button">
-              Continue to workspace <ArrowRight size={15} />
-            </button>
-          </form>
-        </Modal>
-      )}
-    </>
   )
 }

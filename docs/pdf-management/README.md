@@ -9,7 +9,8 @@ Feature-oriented documentation for StudyHelp PDF upload and document storage.
 | Supabase Storage client (`backend/src/config/supabase.js`) | Implemented (requires `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env` + private `study-materials` bucket) |
 | Multer PDF upload middleware (`backend/src/middleware/upload.js`) | Implemented (`memoryStorage`, single file, 20 MB, MIME filter + separate `file-type` binary signature validator) |
 | `public.documents` schema migration | Prepared (`supabase/migrations/20261216173000_create_documents_table.sql`); execution not verified |
-| Upload & document CRUD API (`POST/GET/DELETE /api/documents`) | Implemented (unit-tested with mocked Storage/DB; live test pending) |
+| Upload & document CRUD API (`POST/GET/PATCH/DELETE /api/documents`, `GET /api/documents/:id/file`) | Implemented (131 backend unit tests pass with mocked Storage/DB; live Supabase test pending) |
+| Frontend Documents library, sidebar sync, and Signed-URL PDF viewer | Implemented (`DocumentsProvider`, `documents-api.js`, `PdfViewer`, `DocumentLibrary`) |
 | PDF processing, chunking, embeddings | NOT IMPLEMENTED |
 
 ## Documentation map
@@ -20,6 +21,9 @@ Feature-oriented documentation for StudyHelp PDF upload and document storage.
 2. [PDF Upload & Document Management API](02-upload-api.md) — Protected
    `/api/documents` endpoints, ownership checks, compensating cleanup, and
    Postman testing.
+3. [PDF Signed URL Retrieval & Frontend Integration](03-file-streaming-and-frontend-integration.md) —
+   Short-lived signed URLs (`GET /api/documents/:id/file`), `PATCH /api/documents/:id`,
+   sidebar documents across all sessions, and Courses UI removal.
 
 ## Troubleshooting & Interview Prep
 

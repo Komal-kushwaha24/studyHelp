@@ -1242,6 +1242,7 @@
     padding: 25px 14px;
     z-index: 25;
     overflow-y: auto;
+    overflow-x: hidden;
   }
 
   .sidebar .brand {
@@ -1288,10 +1289,6 @@
   .side-link.active {
     color: var(--primary);
     background: var(--lavender);
-  }
-
-  .side-link:hover {
-    transform: translateX(3px);
   }
 
   .side-bottom {

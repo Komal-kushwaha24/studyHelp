@@ -28,3 +28,19 @@ export const documentIdParamSchema = z
     id: z.string().uuid("Invalid document ID"),
   })
   .strict();
+
+/**
+ * Validates PATCH /api/documents/:id payloads for renaming a document title.
+ * .strict() prevents clients from mutating status, user_id, or storage_path.
+ */
+export const updateDocumentSchema = z
+  .object({
+    title: z
+      .string({
+        error: "Title must be a string",
+      })
+      .trim()
+      .min(1, "Title must not be empty")
+      .max(TITLE_MAX_LENGTH, `Title must be at most ${TITLE_MAX_LENGTH} characters`),
+  })
+  .strict();

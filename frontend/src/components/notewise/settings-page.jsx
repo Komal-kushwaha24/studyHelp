@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { LogOut, Moon, Sun } from 'lucide-react'
+import { LogOut } from 'lucide-react'
 import { useAppState } from './app-state'
 import { useAuth } from './auth-context'
 import { PageHeader } from './shared'
 
 export function SettingsPage() {
   const navigate = useNavigate()
-  const { profile, updateProfile, theme, setTheme } = useAppState()
+  const { profile, updateProfile } = useAppState()
   const { user, status, logout } = useAuth()
   const isAuthenticated = status === 'authenticated'
   const [name, setName] = useState(user?.name || profile.name || '')
@@ -17,8 +17,8 @@ export function SettingsPage() {
   return (
     <div className="reveal stack" style={{ gap: 20, maxWidth: 680 }}>
       <PageHeader
-        title="Settings"
-        description="Manage your workspace profile and theme preference."
+        title="Profile Settings"
+        description="Manage your StudyHelp display details and active account session."
       />
 
       <div className="card panel stack" style={{ gap: 14 }}>
@@ -46,34 +46,17 @@ export function SettingsPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
           </label>
-          {saved && <span className="pill green" role="status">{saved}</span>}
+          {saved && (
+            <span className="pill green" role="status">
+              {saved}
+            </span>
+          )}
           <div>
-            <button type="submit" className="button small-button">Save changes</button>
+            <button type="submit" className="button small-button">
+              Save changes
+            </button>
           </div>
         </form>
-      </div>
-
-      <div className="card panel between" style={{ flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <strong className="small">Appearance</strong>
-          <p className="tiny muted">Switch between StudyHelp light and dark themes.</p>
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          <button
-            type="button"
-            className={`button small-button ${theme === 'light' ? '' : 'secondary'}`}
-            onClick={() => setTheme('light')}
-          >
-            <Sun size={14} /> Light
-          </button>
-          <button
-            type="button"
-            className={`button small-button ${theme === 'dark' ? '' : 'secondary'}`}
-            onClick={() => setTheme('dark')}
-          >
-            <Moon size={14} /> Dark
-          </button>
-        </div>
       </div>
 
       {isAuthenticated && (

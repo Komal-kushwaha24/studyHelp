@@ -2,7 +2,9 @@ import { Router } from "express";
 import {
   deleteDocument,
   getDocument,
+  getDocumentFile,
   listDocuments,
+  updateDocument,
   uploadDocument,
 } from "../controllers/document.controller.js";
 import { authenticate } from "../middleware/authenticate.js";
@@ -10,6 +12,7 @@ import { uploadSinglePdf } from "../middleware/upload.js";
 import { validateRequest } from "../middleware/validate.js";
 import {
   documentIdParamSchema,
+  updateDocumentSchema,
   uploadDocumentSchema,
 } from "../validation/document.schema.js";
 
@@ -28,10 +31,24 @@ router.post(
 
 router.get("/", listDocuments);
 
+// Register /:id/file before generic /:id routes for clarity.
+router.get(
+  "/:id/file",
+  validateRequest(documentIdParamSchema, "params"),
+  getDocumentFile,
+);
+
 router.get(
   "/:id",
   validateRequest(documentIdParamSchema, "params"),
   getDocument,
+);
+
+router.patch(
+  "/:id",
+  validateRequest(documentIdParamSchema, "params"),
+  validateRequest(updateDocumentSchema),
+  updateDocument,
 );
 
 router.delete(

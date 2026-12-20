@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   ChevronDown,
@@ -12,6 +12,14 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react'
+import { useAppState } from './app-state'
+
+const INITIAL_STATEMENTS = [
+  'Summarize key concepts from this PDF',
+  'Explain the main topic in simple terms',
+  'List important definitions & formulas',
+  'Create 5 quick revision questions',
+]
 
 /**
  * Reusable citation display component for MissT AI.
@@ -80,17 +88,17 @@ export function SourceCitations({ sources = [], onViewSource }) {
 }
 
 /**
- * Persistent right-side MissT AI panel (document-grounded RAG assistant UI).
+ * Persistent right-side MissT Tutor panel (document-grounded RAG assistant UI).
  *
  * Strictly FRONTEND ONLY:
- * - No Gemini / LLM calls.
- * - No RAG retrieval.
- * - No invented answers or fake source citations.
- * - Sending a message shows a loading indicator followed by an explicit UI placeholder.
- * - TODO(backend): Replace placeholder timer with POST /api/tutor/conversations/:id/messages.
+ * - Persists chat history per `sessionKey` (one session per PDF) in frontend state so
+ *   switching PDFs in sidebar Recents restores everything done in each session.
+ * - Shows initial welcome statements & clickable starter prompts when a session is fresh.
  */
 export function MissTAIPanel({
+  sessionKey = '',
   courseName = '',
+  activeDocName = '',
   selectedCount = 0,
   totalCount = 0,
   onViewSource,
@@ -98,15 +106,29 @@ export function MissTAIPanel({
   pendingPrompt,
   onConsumePendingPrompt,
 }) {
-  const [messages, setMessages] = useState([])
+  const {
+    documentSessions,
+    appendDocumentSessionMessage,
+    clearDocumentSessionMessages,
+  } = useAppState()
+  const [localMessages, setLocalMessages] = useState([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const endRef = useRef(null)
   const timerRef = useRef(null)
+  const msgCounterRef = useRef(0)
+
+  const messages = useMemo(() => {
+    if (sessionKey) {
+      return documentSessions?.[sessionKey]?.messages ?? []
+    }
+    return localMessages
+  }, [documentSessions, localMessages, sessionKey])
 
   const composerValue = input || pendingPrompt || ''
+  const scopeLabel = activeDocName || courseName || 'this PDF'
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -118,32 +140,49 @@ export function MissTAIPanel({
     }
   }, [])
 
+  function pushMessage(message) {
+    if (sessionKey) {
+      appendDocumentSessionMessage(sessionKey, message)
+    } else {
+      setLocalMessages((prev) => [...prev, message])
+    }
+  }
+
+  function handleResetConversation() {
+    if (timerRef.current) window.clearTimeout(timerRef.current)
+    setLoading(false)
+    if (sessionKey) {
+      clearDocumentSessionMessages(sessionKey)
+    } else {
+      setLocalMessages([])
+    }
+    setShowHistory(false)
+  }
+
   function sendUiMessage(rawText) {
     const text = rawText.trim()
     if (!text || loading) return
 
-    const userMsg = {
-      id: `u-${Date.now()}`,
+    msgCounterRef.current += 1
+    pushMessage({
+      id: `u-${sessionKey || 'local'}-${msgCounterRef.current}`,
       role: 'user',
       text,
-    }
-    setMessages((prev) => [...prev, userMsg])
+    })
     setInput('')
     if (pendingPrompt) onConsumePendingPrompt?.()
     setLoading(true)
 
-    // Brief UI loading state to demonstrate async chat UX; returns an explicit placeholder only.
+    // Brief UI loading state to demonstrate chat interaction; returns an explicit placeholder only.
     timerRef.current = window.setTimeout(() => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          isPlaceholder: true,
-          text: 'UI placeholder: MissT AI backend RAG is not connected yet, so no document-grounded answer or source citation is available.',
-          sources: [],
-        },
-      ])
+      msgCounterRef.current += 1
+      pushMessage({
+        id: `a-${sessionKey || 'local'}-${msgCounterRef.current}`,
+        role: 'assistant',
+        isPlaceholder: true,
+        text: `Frontend UI only: once the backend RAG pipeline is connected, MissT Tutor will answer "${text}" strictly from ${scopeLabel} with verified page citations.`,
+        sources: [],
+      })
       setLoading(false)
     }, 450)
   }
@@ -151,7 +190,7 @@ export function MissTAIPanel({
   return (
     <aside
       className={`card misst-panel ${expanded ? 'misst-panel--expanded' : ''}`}
-      aria-label="MissT AI document assistant"
+      aria-label="MissT Tutor document assistant"
     >
       <div className="misst-header">
         <div className="row" style={{ gap: 8, minWidth: 0 }}>
@@ -160,15 +199,17 @@ export function MissTAIPanel({
           </span>
           <div style={{ minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: 14 }}>MissT AI</strong>
+              <strong style={{ fontSize: 14 }}>MissT Tutor</strong>
               <span className="pill green" style={{ fontSize: 10, padding: '2px 7px' }}>
                 <ShieldCheck size={11} /> Document-grounded
               </span>
             </div>
             <div className="tiny muted truncate">
-              {totalCount > 0
-                ? `${selectedCount || totalCount} of ${totalCount} source${totalCount === 1 ? '' : 's'} selected${courseName ? ` · ${courseName}` : ''}`
-                : 'Add study material to scope answers'}
+              {activeDocName
+                ? `Session: ${activeDocName}`
+                : totalCount > 0
+                  ? `${selectedCount || totalCount} of ${totalCount} source${totalCount === 1 ? '' : 's'} selected${courseName ? ` · ${courseName}` : ''}`
+                  : 'Select or upload a PDF to begin'}
             </div>
           </div>
         </div>
@@ -179,7 +220,7 @@ export function MissTAIPanel({
             className="icon-button"
             style={{ width: 28, height: 28 }}
             aria-label="Conversation history"
-            title="History"
+            title="Session summary"
             onClick={() => setShowHistory((prev) => !prev)}
           >
             <History size={14} />
@@ -188,12 +229,9 @@ export function MissTAIPanel({
             type="button"
             className="icon-button"
             style={{ width: 28, height: 28 }}
-            aria-label="New conversation"
-            title="New conversation"
-            onClick={() => {
-              setMessages([])
-              setShowHistory(false)
-            }}
+            aria-label="Clear session chat"
+            title="Clear chat"
+            onClick={handleResetConversation}
           >
             <Plus size={14} />
           </button>
@@ -201,7 +239,7 @@ export function MissTAIPanel({
             type="button"
             className="icon-button"
             style={{ width: 28, height: 28 }}
-            aria-label={expanded ? 'Restore panel height' : 'Expand MissT AI panel'}
+            aria-label={expanded ? 'Restore panel height' : 'Expand MissT Tutor panel'}
             title={expanded ? 'Restore' : 'Expand'}
             onClick={() => setExpanded((prev) => !prev)}
           >
@@ -212,7 +250,7 @@ export function MissTAIPanel({
               type="button"
               className="icon-button"
               style={{ width: 28, height: 28 }}
-              aria-label="Collapse MissT AI panel"
+              aria-label="Collapse MissT Tutor panel"
               title="Collapse panel"
               onClick={onCollapse}
             >
@@ -225,24 +263,49 @@ export function MissTAIPanel({
       {showHistory && (
         <div className="misst-history">
           <div className="tiny muted" style={{ fontWeight: 700, marginBottom: 4 }}>
-            Conversation history
+            Active PDF session
           </div>
           <p className="tiny muted">
-            Saved conversations load here once <code>GET /api/tutor/conversations</code> is
-            connected.
+            Chat messages and generated notes for <strong>{scopeLabel}</strong> are saved in this
+            session whenever you switch PDFs in Recents ({messages.length} message
+            {messages.length === 1 ? '' : 's'}).
           </p>
         </div>
       )}
 
       <div className="misst-messages">
+        {/* Initial greeting & starter prompts greet the user on fresh sessions */}
         {messages.length === 0 ? (
-          <div className="misst-empty">
-            <Sparkles size={22} style={{ color: 'var(--primary)' }} />
-            <strong className="small">Ask MissT AI about your study material</strong>
-            <p className="tiny muted">
-              MissT AI is a document-grounded assistant. Once backend RAG connects, answers and
-              verified source citations appear here strictly from your selected materials.
-            </p>
+          <div className="stack" style={{ gap: 10 }}>
+            <div className="misst-bubble assistant stack" style={{ gap: 6, maxWidth: '100%' }}>
+              <strong className="small">Hi! I&apos;m MissT Tutor</strong>
+              <p className="small muted">
+                Ask any question about <strong>{scopeLabel}</strong> or choose an initial prompt
+                below to get started.
+              </p>
+              <ul className="tiny muted" style={{ paddingLeft: 16, margin: 0, display: 'grid', gap: 4 }}>
+                <li>Get concise topic explanations and step-by-step breakdowns.</li>
+                <li>Review key definitions, concepts, and exam-style questions.</li>
+              </ul>
+            </div>
+
+            <div className="stack" style={{ gap: 6 }}>
+              <span className="tiny muted" style={{ fontWeight: 700, paddingLeft: 2 }}>
+                Try asking:
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {INITIAL_STATEMENTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="misst-chip"
+                    onClick={() => sendUiMessage(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         ) : (
           messages.map((msg) => (
@@ -267,7 +330,7 @@ export function MissTAIPanel({
               <span />
               <span />
             </span>
-            <span className="tiny muted">Waiting for MissT AI backend...</span>
+            <span className="tiny muted">MissT Tutor is thinking...</span>
           </div>
         )}
         <div ref={endRef} />
@@ -282,8 +345,8 @@ export function MissTAIPanel({
       >
         <input
           className="misst-input"
-          aria-label="Ask MissT AI about your selected study material"
-          placeholder="Ask MissT AI about your selected material..."
+          aria-label="Ask MissT Tutor"
+          placeholder="Ask AI assistant..."
           value={composerValue}
           onChange={(e) => {
             setInput(e.target.value)
@@ -300,7 +363,7 @@ export function MissTAIPanel({
         </button>
       </form>
       <div className="tiny muted" style={{ padding: '0 14px 10px', textAlign: 'center' }}>
-        UI placeholder · Backend RAG not connected
+        Session chat saved locally · Backend RAG connects next
       </div>
     </aside>
   )

@@ -4,9 +4,12 @@ import express from "express";
 
 import { withTransaction } from "../src/config/database.js";
 import {
+  SIGNED_URL_EXPIRES_SECONDS,
   createDeleteDocumentController,
   createGetDocumentController,
+  createGetDocumentFileController,
   createListDocumentsController,
+  createUpdateDocumentController,
   createUploadDocumentController,
 } from "../src/controllers/document.controller.js";
 import { createAuthenticateMiddleware } from "../src/middleware/authenticate.js";
@@ -16,6 +19,7 @@ import { validateRequest } from "../src/middleware/validate.js";
 import { signAccessToken, verifyAccessToken } from "../src/utils/tokens.js";
 import {
   documentIdParamSchema,
+  updateDocumentSchema,
   uploadDocumentSchema,
 } from "../src/validation/document.schema.js";
 
@@ -42,11 +46,18 @@ async function withDocumentApp(
       async remove() {
         return { error: null };
       },
+      async createSignedUrl(path) {
+        return {
+          data: { signedUrl: `https://signed.example.com/${encodeURIComponent(path)}` },
+          error: null,
+        };
+      },
     },
   },
   fn,
 ) {
   const app = express();
+  app.use(express.json());
   const authenticate = createAuthenticateMiddleware({
     verifyToken: (token) => verifyAccessToken(token, { secret: JWT_SECRET }),
   });
@@ -75,9 +86,24 @@ async function withDocumentApp(
     createListDocumentsController({ executeQuery }),
   );
   app.get(
+    "/api/documents/:id/file",
+    validateRequest(documentIdParamSchema, "params"),
+    createGetDocumentFileController({
+      executeQuery,
+      getStorageClient,
+      bucketName: "study-materials",
+    }),
+  );
+  app.get(
     "/api/documents/:id",
     validateRequest(documentIdParamSchema, "params"),
     createGetDocumentController({ executeQuery }),
+  );
+  app.patch(
+    "/api/documents/:id",
+    validateRequest(documentIdParamSchema, "params"),
+    validateRequest(updateDocumentSchema),
+    createUpdateDocumentController({ executeQuery }),
   );
   app.delete(
     "/api/documents/:id",
@@ -508,4 +534,195 @@ test("uploadDocument forwards Supabase Storage error details to errorHandler whi
     "Failed to upload file to storage: Bucket not found",
   );
   assert.equal(forwardedError?.statusCode, "404");
+});
+
+test("GET /api/documents/:id/file rejects unauthenticated and invalid UUID requests", async () => {
+  await withDocumentApp({}, async (baseUrl) => {
+    const unauthRes = await fetch(`${baseUrl}/api/documents/${DOC_ID}/file`);
+    assert.equal(unauthRes.status, 401);
+
+    const badIdRes = await fetch(`${baseUrl}/api/documents/not-a-uuid/file`, {
+      headers: { Authorization: makeAuthHeader() },
+    });
+    assert.equal(badIdRes.status, 400);
+  });
+});
+
+test("GET /api/documents/:id/file returns 404 when document is missing or unowned", async () => {
+  await withDocumentApp(
+    {
+      executeQuery: async () => [],
+    },
+    async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/documents/${DOC_ID}/file`, {
+        headers: { Authorization: makeAuthHeader() },
+      });
+      const body = await res.json();
+
+      assert.equal(res.status, 404);
+      assert.equal(body.message, "Document not found.");
+    },
+  );
+});
+
+test("GET /api/documents/:id/file creates short-lived signed URL for owner and passes download option when requested", async () => {
+  const signedCalls = [];
+  const docRow = {
+    id: DOC_ID,
+    title: "Lecture 1",
+    original_filename: "lecture_1.pdf",
+    storage_path: `${USER_ID}/${DOC_ID}/lecture_1.pdf`,
+    file_size: 2048,
+    mime_type: "application/pdf",
+  };
+
+  await withDocumentApp(
+    {
+      executeQuery: async (_sql, params) => {
+        assert.deepEqual(params, [DOC_ID, USER_ID]);
+        return [docRow];
+      },
+      storageBucket: {
+        async createSignedUrl(path, expiresIn, options) {
+          signedCalls.push({ path, expiresIn, options });
+          return {
+            data: { signedUrl: "https://example.supabase.co/storage/v1/object/sign/token123" },
+            error: null,
+          };
+        },
+      },
+    },
+    async (baseUrl) => {
+      const inlineRes = await fetch(`${baseUrl}/api/documents/${DOC_ID}/file`, {
+        headers: { Authorization: makeAuthHeader() },
+      });
+      const inlineBody = await inlineRes.json();
+
+      assert.equal(inlineRes.status, 200);
+      assert.equal(inlineRes.headers.get("cache-control"), "no-store");
+      assert.equal(inlineBody.success, true);
+      assert.equal(
+        inlineBody.url,
+        "https://example.supabase.co/storage/v1/object/sign/token123",
+      );
+      assert.equal(inlineBody.expiresIn, SIGNED_URL_EXPIRES_SECONDS);
+      assert.equal(inlineBody.document.id, DOC_ID);
+      assert.equal("storage_path" in inlineBody.document, false);
+
+      const dlRes = await fetch(`${baseUrl}/api/documents/${DOC_ID}/file?download=1`, {
+        headers: { Authorization: makeAuthHeader() },
+      });
+      assert.equal(dlRes.status, 200);
+
+      assert.equal(signedCalls.length, 2);
+      assert.equal(signedCalls[0].path, docRow.storage_path);
+      assert.equal(signedCalls[0].expiresIn, SIGNED_URL_EXPIRES_SECONDS);
+      assert.equal(signedCalls[0].options, undefined);
+      assert.deepEqual(signedCalls[1].options, { download: "lecture_1.pdf" });
+    },
+  );
+});
+
+test("GET /api/documents/:id/file handles Storage signed URL failure safely", async () => {
+  await withDocumentApp(
+    {
+      executeQuery: async () => [
+        {
+          id: DOC_ID,
+          title: "Lecture 1",
+          original_filename: "lecture_1.pdf",
+          storage_path: `${USER_ID}/${DOC_ID}/lecture_1.pdf`,
+          file_size: 2048,
+          mime_type: "application/pdf",
+        },
+      ],
+      storageBucket: {
+        async createSignedUrl() {
+          return { data: null, error: { statusCode: "404", message: "Object not found" } };
+        },
+      },
+    },
+    async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/documents/${DOC_ID}/file`, {
+        headers: { Authorization: makeAuthHeader() },
+      });
+      const body = await res.json();
+
+      assert.equal(res.status, 500);
+      assert.equal(body.message, "An unexpected error occurred.");
+    },
+  );
+});
+
+test("PATCH /api/documents/:id renames owned document title and validates input", async () => {
+  const queries = [];
+  await withDocumentApp(
+    {
+      executeQuery: async (sql, params) => {
+        queries.push({ sql, params });
+        return [
+          {
+            id: DOC_ID,
+            title: params[0],
+            original_filename: "notes.pdf",
+            file_size: 512,
+            mime_type: "application/pdf",
+            status: "uploaded",
+            error_message: null,
+            created_at: "2026-12-20T10:00:00Z",
+            updated_at: "2026-12-20T10:05:00Z",
+          },
+        ];
+      },
+    },
+    async (baseUrl) => {
+      const badRes = await fetch(`${baseUrl}/api/documents/${DOC_ID}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: makeAuthHeader(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "   ", extraField: "no" }),
+      });
+      assert.equal(badRes.status, 400);
+
+      const okRes = await fetch(`${baseUrl}/api/documents/${DOC_ID}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: makeAuthHeader(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "  Updated Algorithms Notes  " }),
+      });
+      const okBody = await okRes.json();
+
+      assert.equal(okRes.status, 200);
+      assert.equal(okBody.success, true);
+      assert.equal(okBody.document.title, "Updated Algorithms Notes");
+      assert.deepEqual(queries[0].params, [
+        "Updated Algorithms Notes",
+        DOC_ID,
+        USER_ID,
+      ]);
+    },
+  );
+});
+
+test("PATCH /api/documents/:id returns 404 when document does not exist or belongs to another user", async () => {
+  await withDocumentApp(
+    {
+      executeQuery: async () => [],
+    },
+    async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/documents/${DOC_ID}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: makeAuthHeader(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "Renamed" }),
+      });
+      assert.equal(res.status, 404);
+    },
+  );
 });

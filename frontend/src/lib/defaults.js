@@ -53,9 +53,20 @@ export function createEmptyCourseContent() {
   }
 }
 
+export function createEmptyDocumentSession() {
+  return {
+    activeTab: 'original',
+    notesStatus: 'idle',
+    messages: [],
+    lastActivity: '',
+  }
+}
+
 export const emptyWorkspaceState = {
   courses: [],
   courseContents: {},
+  documentSessions: {},
+  activeDocumentId: '',
   quizzes: [],
   quizAttempts: [],
   flashcardDecks: [],

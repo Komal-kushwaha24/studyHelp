@@ -13,7 +13,9 @@ import { AnalyticsPage } from '@/components/notewise/analytics-page'
 import { AppStateProvider } from '@/components/notewise/app-state'
 import { AuthPage } from '@/components/notewise/auth'
 import { AuthProvider, GuestRoute, ProtectedRoute } from '@/components/notewise/auth-context'
+import { DocumentsProvider } from '@/components/notewise/documents-context'
 import {
+  CourseNotesTab,
   CourseShell,
   OriginalContentTab,
   StandaloneMissTAIPage,
@@ -25,7 +27,6 @@ import {
   FlashcardsPage,
 } from '@/components/notewise/flashcards-page'
 import { MarketingPage } from '@/components/notewise/landing'
-import { NotesTab } from '@/components/notewise/notes-tab'
 import { PremiumLanding } from '@/components/notewise/premium-landing'
 import {
   CourseQuizzesTab,
@@ -36,7 +37,7 @@ import { SettingsPage } from '@/components/notewise/settings-page'
 import { NotFoundCard, Workspace } from '@/components/notewise/shared'
 import { SummaryTab } from '@/components/notewise/summary-tab'
 import { CreateStudySessionFlow } from '@/components/notewise/welcome-session-hub'
-import { Courses, Dashboard } from '@/components/notewise/workspace-pages'
+import { Dashboard } from '@/components/notewise/workspace-pages'
 import { Button, ErrorState, buttonVariants } from '@/components/ui'
 
 const ROUTE_TITLES = {
@@ -49,8 +50,7 @@ const ROUTE_TITLES = {
   '/forgot-password': 'Forgot password — StudyHelp',
   '/reset-password': 'Reset password — StudyHelp',
   '/dashboard': 'Dashboard — StudyHelp',
-  '/courses': 'My Courses — StudyHelp',
-  '/documents': 'Document Library — StudyHelp',
+  '/documents': 'Documents — StudyHelp',
 }
 
 function getRouteTitle(pathname) {
@@ -105,7 +105,11 @@ class AppErrorBoundary extends Component {
           <div className="w-full max-w-md">
             <ErrorState
               title="Something went wrong"
-              description="An unexpected error occurred while rendering this page."
+              description={
+                import.meta.env.DEV && this.state.error?.message
+                  ? this.state.error.message
+                  : 'An unexpected error occurred while rendering this page.'
+              }
               action={
                 <>
                   <Button onClick={() => this.setState({ error: null })}>Try again</Button>
@@ -185,7 +189,8 @@ export default function App() {
       <AppErrorBoundary>
         <AppStateProvider>
           <AuthProvider>
-            <RouteEffects />
+            <DocumentsProvider>
+              <RouteEffects />
             <Routes>
               {/* Public Marketing */}
               <Route path="/" element={<PremiumLanding />} />
@@ -228,14 +233,14 @@ export default function App() {
               >
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/sessions/new" element={<CreateStudySessionFlow />} />
-                <Route path="/courses" element={<Courses />} />
+                <Route path="/courses" element={<Navigate to="/documents" replace />} />
                 <Route path="/documents" element={<DocumentLibrary />} />
                 <Route path="/documents/:docId" element={<DocumentReaderRoute />} />
                 <Route path="/courses/:courseId" element={<CourseLayout />}>
                   <Route index element={<CourseIndexRedirect />} />
                   <Route path="original" element={<OriginalContentTab />} />
                   <Route path="documents" element={<CourseIndexRedirect />} />
-                  <Route path="notes" element={<NotesTab />} />
+                  <Route path="notes" element={<CourseNotesTab />} />
                   <Route path="summary" element={<SummaryTab />} />
                   <Route path="flashcards" element={<CourseFlashcardsRoute />} />
                   <Route path="quizzes" element={<CourseQuizzesRoute />} />
@@ -255,6 +260,7 @@ export default function App() {
 
               <Route path="*" element={<NotFoundView />} />
             </Routes>
+            </DocumentsProvider>
           </AuthProvider>
         </AppStateProvider>
       </AppErrorBoundary>

@@ -1,7 +1,6 @@
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Suspense, useEffect, useMemo, useState } from 'react'
 import {
-  BookOpen,
   ChartNoAxesCombined,
   CircleHelp,
   Compass,
@@ -11,10 +10,8 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
-  Palette,
   Plus,
   Search,
-  Settings,
   Sparkles,
   Sun,
   Target,
@@ -40,6 +37,7 @@ import {
 } from '@/components/ui'
 import { useAppState } from './app-state'
 import { useAuth } from './auth-context'
+import { useDocuments } from './documents-context'
 
 export function Brand() {
   return (
@@ -104,17 +102,14 @@ export function ProgressRing({ value = 0, size = 38, stroke = 3.5, label }) {
 }
 
 /**
- * Five-tab Mindgrasp-inspired Course Study Workspace navigation.
- * Keeps StudyHelp's existing `sh-tabs` styling intact.
+ * Two-tab PDF / Study Session Workspace navigation matching the split-pane
+ * Original Document + AI Notes layout.
  */
 export function CourseTabs({ id, active }) {
   const base = `/courses/${encodeURIComponent(id)}`
   const items = [
-    { id: 'original', label: 'Original Content', href: `${base}/original` },
+    { id: 'original', label: 'Original Document', href: `${base}/original` },
     { id: 'notes', label: 'AI Notes', href: `${base}/notes` },
-    { id: 'summary', label: 'AI Summary', href: `${base}/summary` },
-    { id: 'flashcards', label: 'AI Flashcards', href: `${base}/flashcards` },
-    { id: 'quizzes', label: 'AI Quizzes', href: `${base}/quizzes` },
   ]
   return <Tabs items={items} activeId={active} ariaLabel="Study workspace tabs" />
 }
@@ -132,20 +127,20 @@ function TopbarSearch({ onOpenPalette }) {
   const { pathname } = useLocation()
   const [searchParams] = useSearchParams()
   const { searchSyncSeq, bumpSearchSync } = useAppState()
-  const urlQuery = pathname === '/courses' ? searchParams.get('q') ?? '' : ''
+  const urlQuery = pathname === '/documents' ? searchParams.get('q') ?? '' : ''
   const routeKey = `${pathname}?${urlQuery}:${searchSyncSeq}`
   const [draft, setDraft] = useState(null)
   const value =
     draft && draft.routeKey === routeKey
       ? draft.text
-      : pathname === '/courses'
+      : pathname === '/documents'
         ? urlQuery
         : ''
 
   function submitSearch(nextQuery) {
     const trimmed = nextQuery.trim()
     bumpSearchSync()
-    navigate(trimmed ? `/courses?q=${encodeURIComponent(trimmed)}` : '/courses')
+    navigate(trimmed ? `/documents?q=${encodeURIComponent(trimmed)}` : '/documents')
   }
 
   return (
@@ -159,8 +154,8 @@ function TopbarSearch({ onOpenPalette }) {
     >
       <Search size={16} />
       <input
-        aria-label="Search courses and study sessions"
-        placeholder="Search courses & documents..."
+        aria-label="Search uploaded documents"
+        placeholder="Search uploaded documents..."
         value={value}
         onChange={(e) => setDraft({ routeKey, text: e.target.value })}
       />
@@ -172,8 +167,8 @@ function TopbarSearch({ onOpenPalette }) {
           onClick={() => {
             bumpSearchSync()
             setDraft({ routeKey, text: '' })
-            if (pathname === '/courses' && urlQuery) {
-              navigate('/courses')
+            if (pathname === '/documents' && urlQuery) {
+              navigate('/documents')
             }
           }}
         >
@@ -195,19 +190,23 @@ function TopbarSearch({ onOpenPalette }) {
 export function Workspace({ children }) {
   const { pathname: path } = useLocation()
   const navigate = useNavigate()
-  const { courses, courseContents, quizzes, flashcardDecks, profile, theme, toggleTheme } =
-    useAppState()
+  const {
+    courses,
+    documentSessions,
+    activeDocumentId: storedActiveDocumentId = '',
+    setActiveDocumentId,
+    quizzes,
+    flashcardDecks,
+    profile,
+    theme,
+    toggleTheme,
+  } = useAppState()
   const { user, status, logout } = useAuth()
+  const { documents: uploadedDocuments, isLoading: docsLoading } = useDocuments()
   const isAuthenticated = status === 'authenticated'
   const [open, setOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
-
-  const courseMatch = path.match(/^\/courses\/([^/]+)/)
-  const matchedCourseId = courseMatch?.[1] ? decodeURIComponent(courseMatch[1]) : undefined
-  const activeCourseId = courses.some((c) => c.id === matchedCourseId)
-    ? matchedCourseId
-    : undefined
 
   const isDocumentsPath = path === '/documents' || path.startsWith('/documents/')
   const isMissTPath =
@@ -218,14 +217,21 @@ export function Workspace({ children }) {
   const isQuizzesPath = path === '/quizzes' || path.startsWith('/quizzes/')
   const isFlashcardsPath = path === '/flashcards' || path.startsWith('/flashcards/')
 
+  const docMatch = path.match(/^\/documents\/([^/]+)/)
+  const routeDocumentId = docMatch?.[1] ? decodeURIComponent(docMatch[1]) : undefined
+  const activeDocumentId =
+    routeDocumentId ||
+    (isMissTPath
+      ? uploadedDocuments.find((d) => d.id === storedActiveDocumentId)?.id || uploadedDocuments[0]?.id
+      : undefined)
+
   const nav = [
     { key: 'dashboard', href: isAuthenticated ? '/dashboard' : '/start', label: 'Dashboard', icon: LayoutDashboard },
-    { key: 'courses', href: '/courses', label: 'Courses', icon: BookOpen },
     { key: 'documents', href: '/documents', label: 'Documents', icon: FileText },
     {
       key: 'misst-ai',
-      href: activeCourseId ? `/courses/${encodeURIComponent(activeCourseId)}/misst-ai` : '/misst-ai',
-      label: 'MissT AI',
+      href: '/misst-ai',
+      label: 'Study Session',
       icon: Sparkles,
     },
     { key: 'quizzes', href: '/quizzes', label: 'Quizzes', icon: Target },
@@ -262,14 +268,11 @@ export function Workspace({ children }) {
         href: '/sessions/new',
       },
       { label: 'My Study Sessions', meta: 'Dashboard', href: '/dashboard' },
-      { label: 'Courses', meta: 'All study sessions', href: '/courses' },
-      { label: 'Documents', meta: 'Document library', href: '/documents' },
+      { label: 'Documents', meta: 'All uploaded PDFs', href: '/documents' },
       {
-        label: 'MissT AI',
-        meta: 'Document-grounded assistant',
-        href: activeCourseId
-          ? `/courses/${encodeURIComponent(activeCourseId)}/misst-ai`
-          : '/misst-ai',
+        label: 'Study Session',
+        meta: 'Original Document, AI Notes & MissT Tutor',
+        href: '/misst-ai',
       },
       { label: 'Quizzes', meta: 'MCQ & True/False', href: '/quizzes' },
       { label: 'Flashcards', meta: 'Recall decks', href: '/flashcards' },
@@ -277,38 +280,38 @@ export function Workspace({ children }) {
       { label: 'Settings', meta: 'Profile & theme', href: '/settings' },
       { label: 'Help & Support', meta: 'About', href: '/about' },
     ]
-    const courseItems = courses.map((course) => ({
+    const sessionItems = courses.map((course) => ({
       label: course.name,
-      meta: `${course.documents} sources · Course`,
+      meta: `${course.documents} item${course.documents === 1 ? '' : 's'} · Study Session`,
       href: `/courses/${encodeURIComponent(course.id)}/original`,
     }))
-    const docItems = courses.flatMap((course) =>
-      (courseContents[course.id]?.documents ?? []).map((doc) => ({
-        label: doc.name,
-        meta: `${course.name} · ${doc.type}`,
-        href: `/courses/${encodeURIComponent(course.id)}/original?doc=${encodeURIComponent(doc.id)}`,
-      })),
-    )
+    const docItems = uploadedDocuments.map((doc) => ({
+      label: doc.title,
+      meta: `${doc.original_filename} · Uploaded PDF`,
+      href: `/documents/${encodeURIComponent(doc.id)}`,
+    }))
     const quizItems = (quizzes ?? []).map((quiz) => ({
       label: quiz.title,
-      meta: `${quiz.difficulty} · ${quiz.questions.length} Qs · Quiz`,
+      meta: `${quiz.difficulty} · ${(quiz.questions ?? []).length} Qs · Quiz`,
       href: `/quizzes/${encodeURIComponent(quiz.id)}`,
     }))
     const deckItems = (flashcardDecks ?? []).map((deck) => ({
       label: deck.title,
-      meta: `${deck.cards.length} cards · Flashcard deck`,
+      meta: `${(deck.cards ?? []).length} cards · Flashcard deck`,
       href: `/flashcards/${encodeURIComponent(deck.id)}`,
     }))
-    const all = [...baseItems, ...courseItems, ...quizItems, ...deckItems, ...docItems]
+    const all = [...baseItems, ...docItems, ...sessionItems, ...quizItems, ...deckItems]
     const q = paletteQuery.trim().toLowerCase()
     if (!q) return all
     return all.filter(
-      (item) => item.label.toLowerCase().includes(q) || item.meta.toLowerCase().includes(q),
+      (item) =>
+        String(item.label ?? '').toLowerCase().includes(q) ||
+        String(item.meta ?? '').toLowerCase().includes(q),
     )
-  }, [courses, courseContents, quizzes, flashcardDecks, paletteQuery, activeCourseId])
+  }, [courses, uploadedDocuments, quizzes, flashcardDecks, paletteQuery])
 
-  const displayName = user?.name?.trim() || profile.name.trim() || 'Student'
-  const displaySubtitle = user?.email || profile.plan
+  const displayName = user?.name?.trim?.() || profile?.name?.trim?.() || 'Student'
+  const displaySubtitle = user?.email || profile?.plan || ''
   const initial = displayName[0]?.toUpperCase() || 'S'
 
   const sidebar = (
@@ -323,13 +326,6 @@ export function Workspace({ children }) {
       footer={
         <>
           <SidebarNavGroup title="General" ariaLabel="General navigation">
-            <SidebarNavItem
-              href="/settings"
-              label="Settings"
-              icon={<Settings size={17} />}
-              active={path.startsWith('/settings')}
-              onNavigate={() => setOpen(false)}
-            />
             <SidebarNavItem
               href="/about"
               label="Help & Support"
@@ -348,17 +344,6 @@ export function Workspace({ children }) {
                   href: '/settings/profile',
                   icon: <UserRound size={14} />,
                   onClick: () => setOpen(false),
-                },
-                {
-                  label: 'Preferences',
-                  href: '/settings/preferences',
-                  icon: <Palette size={14} />,
-                  onClick: () => setOpen(false),
-                },
-                {
-                  label: theme === 'dark' ? 'Light theme' : 'Dark theme',
-                  icon: theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
-                  onClick: toggleTheme,
                 },
                 {
                   label: 'Sign out',
@@ -408,11 +393,9 @@ export function Workspace({ children }) {
                   ? isQuizzesPath
                   : key === 'flashcards'
                     ? isFlashcardsPath
-                    : key === 'courses'
-                      ? path === '/courses' || path.startsWith('/courses/')
-                      : key === 'analytics'
-                        ? path === '/analytics' || path.startsWith('/analytics/')
-                        : path === href || (key === 'dashboard' && path === '/start')
+                    : key === 'analytics'
+                      ? path === '/analytics' || path.startsWith('/analytics/')
+                      : path === href || (key === 'dashboard' && path === '/start')
 
           return (
             <SidebarNavItem
@@ -427,20 +410,75 @@ export function Workspace({ children }) {
         })}
       </SidebarNavGroup>
 
-      {courses.length > 0 && (
+      {isAuthenticated && (
         <div style={{ marginTop: 22 }}>
-          <div className="nav-label">Recent</div>
-          {courses.slice(0, 4).map((course) => (
-            <Link
-              key={course.id}
-              to={`/courses/${encodeURIComponent(course.id)}/original`}
-              className={`side-link ${activeCourseId === course.id ? 'active' : ''}`}
-              onClick={() => setOpen(false)}
-            >
-              <BookOpen size={14} />
-              <span className="truncate">{course.name}</span>
-            </Link>
-          ))}
+          <div className="between" style={{ paddingRight: 6 }}>
+            <div className="nav-label" style={{ margin: 0 }}>
+              Recents
+            </div>
+            {uploadedDocuments.length > 0 && (
+              <Link
+                to="/documents"
+                className="tiny muted"
+                style={{ fontWeight: 600 }}
+                onClick={() => setOpen(false)}
+              >
+                All ({uploadedDocuments.length})
+              </Link>
+            )}
+          </div>
+          <div style={{ marginTop: 6, maxHeight: 220, overflowY: 'auto', overflowX: 'hidden' }}>
+            {docsLoading && uploadedDocuments.length === 0 ? (
+              <p className="tiny muted" style={{ padding: '4px 10px' }}>
+                Loading documents...
+              </p>
+            ) : uploadedDocuments.length > 0 ? (
+              uploadedDocuments
+                .filter((doc) => doc && typeof doc.id === 'string')
+                .map((doc) => {
+                  const session = documentSessions?.[doc.id]
+                  const msgCount = Array.isArray(session?.messages) ? session.messages.length : 0
+                  const hasNotes = session?.notesStatus === 'generated'
+                  const activityCount = msgCount + (hasNotes ? 1 : 0)
+
+                  return (
+                    <Link
+                      key={doc.id}
+                      to={`/documents/${encodeURIComponent(doc.id)}`}
+                      className={`side-link between ${activeDocumentId === doc.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setActiveDocumentId?.(doc.id)
+                        setOpen(false)
+                      }}
+                      title={doc.original_filename || doc.title}
+                    >
+                      <span className="row" style={{ minWidth: 0, flex: 1, gap: 8 }}>
+                        <FileText size={14} style={{ flexShrink: 0 }} />
+                        <span className="truncate">{doc.title || doc.original_filename}</span>
+                      </span>
+                      {activityCount > 0 && (
+                        <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
+                          {hasNotes && msgCount > 0
+                            ? `Notes · ${msgCount}`
+                            : hasNotes
+                              ? 'Notes'
+                              : `${msgCount} chat`}
+                        </span>
+                      )}
+                    </Link>
+                  )
+                })
+            ) : (
+              <Link
+                to="/documents"
+                className="side-link muted"
+                onClick={() => setOpen(false)}
+              >
+                <FileText size={14} />
+                <span className="truncate">Upload a PDF...</span>
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </SidebarNav>
@@ -456,8 +494,8 @@ export function Workspace({ children }) {
               <div className="top-search">
                 <Search size={16} />
                 <input
-                  aria-label="Search courses"
-                  placeholder="Search courses & documents..."
+                  aria-label="Search uploaded documents"
+                  placeholder="Search uploaded documents..."
                   readOnly
                 />
               </div>
@@ -524,8 +562,8 @@ export function Workspace({ children }) {
           >
             <input
               className="field"
-              aria-label="Jump to page or course"
-              placeholder="Type a page, course, or document..."
+              aria-label="Jump to page, session, or document"
+              placeholder="Type a page, study session, or document..."
               value={paletteQuery}
               onChange={(e) => setPaletteQuery(e.target.value)}
               autoFocus
@@ -549,7 +587,7 @@ export function Workspace({ children }) {
                 ))
               ) : (
                 <p className="small muted" style={{ padding: '12px 6px' }}>
-                  No matching pages or courses.
+                  No matching pages, sessions, or documents.
                 </p>
               )}
             </div>

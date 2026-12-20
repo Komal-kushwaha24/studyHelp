@@ -9,6 +9,9 @@ import { validatePdfBinarySignature } from "../middleware/upload.js";
 
 const TITLE_MAX_LENGTH = 200;
 const FILENAME_MAX_LENGTH = 150;
+// Short lifetime (60s) limits sharing of direct Storage URLs while giving the
+// frontend plenty of time to load the PDF in an iframe or trigger a download.
+export const SIGNED_URL_EXPIRES_SECONDS = 60;
 
 /**
  * Strip directory segments and unsafe characters from an uploaded filename so
@@ -261,6 +264,139 @@ export function createGetDocumentController({ executeQuery = query } = {}) {
 }
 
 /**
+ * Create the Express handler for GET /api/documents/:id/file.
+ * Verifies document ownership in PostgreSQL and generates a short-lived
+ * Supabase Storage signed URL so the private bucket stays protected.
+ */
+export function createGetDocumentFileController({
+  executeQuery = query,
+  getStorageClient = getSupabaseClient,
+  bucketName = STUDY_MATERIALS_BUCKET,
+  expiresIn = SIGNED_URL_EXPIRES_SECONDS,
+} = {}) {
+  return async function getDocumentFile(req, res, next) {
+    try {
+      const userId = req.user?.id;
+      if (typeof userId !== "string" || userId.trim() === "") {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      const rows = await executeQuery(
+        `SELECT
+           id,
+           title,
+           original_filename,
+           storage_path,
+           file_size,
+           mime_type
+         FROM documents
+         WHERE id = $1
+           AND user_id = $2`,
+        [req.params.id, userId],
+      );
+
+      const document = rows[0];
+      if (!document) {
+        return res.status(404).json({
+          success: false,
+          message: "Document not found.",
+        });
+      }
+
+      // Pass download filename only when ?download=1 or ?download=true so previews stay inline.
+      const downloadFlag = req.query?.download;
+      const wantsDownload = downloadFlag === "1" || downloadFlag === "true";
+
+      const storageBucket = getStorageClient().storage.from(bucketName);
+      const { data, error: signedUrlError } = await storageBucket.createSignedUrl(
+        document.storage_path,
+        expiresIn,
+        wantsDownload ? { download: document.original_filename } : undefined,
+      );
+
+      if (signedUrlError || !data?.signedUrl) {
+        const storageError = new Error(
+          `Failed to create signed file URL${signedUrlError?.message ? `: ${signedUrlError.message}` : "."}`,
+        );
+        storageError.statusCode = signedUrlError?.statusCode;
+        throw storageError;
+      }
+
+      // Prevent caching a short-lived signed URL in HTTP caches.
+      res.setHeader("Cache-Control", "no-store");
+
+      return res.status(200).json({
+        success: true,
+        url: data.signedUrl,
+        expiresIn,
+        document: {
+          id: document.id,
+          title: document.title,
+          original_filename: document.original_filename,
+          file_size: document.file_size,
+          mime_type: document.mime_type,
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+/**
+ * Create the Express handler for PATCH /api/documents/:id.
+ * Renames a document's display title while enforcing user_id ownership.
+ */
+export function createUpdateDocumentController({ executeQuery = query } = {}) {
+  return async function updateDocument(req, res, next) {
+    try {
+      const userId = req.user?.id;
+      if (typeof userId !== "string" || userId.trim() === "") {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      const rows = await executeQuery(
+        `UPDATE documents
+         SET title = $1
+         WHERE id = $2
+           AND user_id = $3
+         RETURNING
+           id,
+           title,
+           original_filename,
+           file_size,
+           mime_type,
+           status,
+           error_message,
+           created_at,
+           updated_at`,
+        [req.body.title, req.params.id, userId],
+      );
+
+      if (rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: "Document not found.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        document: rows[0],
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+/**
  * Create the Express handler for DELETE /api/documents/:id.
  * Deletes the owned metadata row and its Supabase Storage object inside one
  * transaction so Storage failures roll back the database delete.
@@ -330,4 +466,6 @@ export function createDeleteDocumentController({
 export const uploadDocument = createUploadDocumentController();
 export const listDocuments = createListDocumentsController();
 export const getDocument = createGetDocumentController();
+export const getDocumentFile = createGetDocumentFileController();
+export const updateDocument = createUpdateDocumentController();
 export const deleteDocument = createDeleteDocumentController();

@@ -1,18 +1,49 @@
-import { useState } from 'react'
-import { Download, Info, List, Sparkles } from 'lucide-react'
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui'
+import { useEffect, useRef, useState } from 'react'
+import { Download, Info, List, RefreshCw, Sparkles } from 'lucide-react'
+import { EmptyState, LoadingState } from '@/components/ui'
 import { useAppState } from './app-state'
 
 /**
  * Pure Frontend UI — AI Notes tab.
- * Includes chapter/section navigation layout and empty, loading, and unavailable states.
- * NO fake AI-generated notes.
- * TODO(backend): Connect GET/POST /api/courses/:courseId/notes.
+ * Notes are NEVER auto-generated; generation triggers ONLY when the user clicks
+ * "Generate AI Notes" and the generated state is persisted per-PDF session.
  */
-export function NotesTab() {
-  const { notesFontSize, setNotesFontSize } = useAppState()
-  const [viewState, setViewState] = useState('empty') // 'empty' | 'loading' | 'unavailable'
-  const [notice, setNotice] = useState('')
+export function NotesTab({ sessionKey = '', docName = '' }) {
+  const {
+    notesFontSize,
+    setNotesFontSize,
+    documentSessions,
+    setDocumentSessionNotesStatus,
+  } = useAppState()
+  const [localStatus, setLocalStatus] = useState('idle')
+  const [isGenerating, setIsGenerating] = useState(false)
+  const timerRef = useRef(null)
+
+  const persistedStatus = sessionKey
+    ? documentSessions?.[sessionKey]?.notesStatus ?? 'idle'
+    : localStatus
+  const generationState = isGenerating ? 'loading' : persistedStatus
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  function handleGenerateClick() {
+    if (isGenerating) return
+    setIsGenerating(true)
+    timerRef.current = window.setTimeout(() => {
+      if (sessionKey) {
+        setDocumentSessionNotesStatus(sessionKey, 'generated')
+      } else {
+        setLocalStatus('generated')
+      }
+      setIsGenerating(false)
+    }, 550)
+  }
+
+  const targetLabel = docName || 'your selected document'
 
   return (
     <div className="stack" style={{ gap: 14 }}>
@@ -20,7 +51,9 @@ export function NotesTab() {
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <List size={15} style={{ color: 'var(--primary)' }} />
           <strong className="small">AI Notes</strong>
-          <span className="pill">Chapter navigation ready</span>
+          <span className="pill">
+            {generationState === 'generated' ? 'Saved in session' : 'On-demand'}
+          </span>
         </div>
 
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
@@ -37,91 +70,73 @@ export function NotesTab() {
             />
             <span style={{ fontSize: 15, fontWeight: 700 }}>A</span>
           </label>
-          <button type="button" className="button secondary small-button" disabled>
+          {generationState === 'generated' && (
+            <button
+              type="button"
+              className="button secondary small-button"
+              onClick={handleGenerateClick}
+            >
+              <RefreshCw size={13} /> Regenerate
+            </button>
+          )}
+          <button
+            type="button"
+            className="button secondary small-button"
+            disabled={generationState !== 'generated'}
+          >
             <Download size={13} /> Export .md
           </button>
         </div>
       </div>
 
-      {/* Chapter / Section Navigation Shell */}
-      <div className="notes-shell">
-        <aside className="card panel stack" style={{ gap: 8, padding: 14 }}>
-          <div className="tiny muted" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            Chapters / Sections
-          </div>
-          <p className="tiny muted">
-            Detected chapters and fallback sections will appear here after backend document
-            processing runs.
-          </p>
-          <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-            {[
-              ['empty', 'Empty'],
-              ['loading', 'Loading'],
-              ['unavailable', 'Unavailable'],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={`source-pill ${viewState === id ? 'active' : ''}`}
-                style={{ fontSize: 11, padding: '4px 9px' }}
-                onClick={() => {
-                  setViewState(id)
-                  setNotice('')
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </aside>
+      {generationState === 'idle' ? (
+        <EmptyState
+          icon={<Sparkles size={22} />}
+          title="Generate AI Notes when you're ready"
+          description={`Notes are only created when you click the button below for ${targetLabel}.`}
+          action={
+            <button type="button" className="button small-button" onClick={handleGenerateClick}>
+              <Sparkles size={14} /> Generate AI Notes
+            </button>
+          }
+        />
+      ) : generationState === 'loading' ? (
+        <LoadingState label={`Generating AI notes for ${targetLabel}...`} rows={5} />
+      ) : (
+        <div className="notes-shell" style={{ fontSize: `${notesFontSize}px` }}>
+          <aside className="card panel stack" style={{ gap: 8, padding: 14 }}>
+            <div
+              className="tiny muted"
+              style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}
+            >
+              Sections
+            </div>
+            <p className="tiny muted">
+              Extracted PDF chapters and headings will list here once backend PDF extraction is
+              connected.
+            </p>
+          </aside>
 
-        <div className="stack" style={{ gap: 12, fontSize: `${notesFontSize}px` }}>
-          {notice && (
+          <div className="card panel stack" style={{ gap: 12 }}>
             <div className="inline-alert inline-alert--info" role="status">
               <Info size={14} />
-              <span>{notice}</span>
+              <span>
+                Session notes ready for <strong>{targetLabel}</strong> — connect backend PDF
+                extraction &amp; Gemini notes generation to populate real chapter notes.
+              </span>
             </div>
-          )}
 
-          {viewState === 'loading' ? (
-            <LoadingState label="Preparing AI Notes layout (backend pending)..." rows={4} />
-          ) : viewState === 'unavailable' ? (
-            <ErrorState
-              badge="Unavailable"
-              title="AI Notes generation unavailable"
-              description="Note generation requires the backend Gemini & document-processing pipeline (POST /api/courses/:courseId/notes)."
-              action={
-                <button
-                  type="button"
-                  className="button secondary small-button"
-                  onClick={() => setViewState('empty')}
-                >
-                  Back to empty state
-                </button>
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={<Sparkles size={22} />}
-              title="No AI notes generated yet"
-              description="Chapter-wise notes from your selected study materials will appear here once backend AI note generation is connected."
-              action={
-                <button
-                  type="button"
-                  className="button small-button"
-                  onClick={() =>
-                    setNotice(
-                      'Frontend UI only — connect POST /api/courses/:courseId/notes to generate real notes.',
-                    )
-                  }
-                >
-                  <Sparkles size={14} /> Generate Notes
-                </button>
-              }
-            />
-          )}
+            <div className="stack" style={{ gap: 8 }}>
+              <h3 style={{ fontSize: '1.05em' }}>Structured Notes Layout Ready</h3>
+              <p className="small muted">
+                This session state is saved for <strong>{targetLabel}</strong>. When connected to
+                the backend, clicking <strong>Generate AI Notes</strong> will summarize sections,
+                bullet key concepts, and highlight formulas strictly from this PDF.
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
