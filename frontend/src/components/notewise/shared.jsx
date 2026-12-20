@@ -192,8 +192,8 @@ export function Workspace({ children }) {
   const navigate = useNavigate()
   const {
     courses,
+    courseContents,
     documentSessions,
-    activeDocumentId: storedActiveDocumentId = '',
     setActiveDocumentId,
     quizzes,
     flashcardDecks,
@@ -202,7 +202,7 @@ export function Workspace({ children }) {
     toggleTheme,
   } = useAppState()
   const { user, status, logout } = useAuth()
-  const { documents: uploadedDocuments, isLoading: docsLoading } = useDocuments()
+  const { documents: uploadedDocuments } = useDocuments()
   const isAuthenticated = status === 'authenticated'
   const [open, setOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -217,13 +217,11 @@ export function Workspace({ children }) {
   const isQuizzesPath = path === '/quizzes' || path.startsWith('/quizzes/')
   const isFlashcardsPath = path === '/flashcards' || path.startsWith('/flashcards/')
 
-  const docMatch = path.match(/^\/documents\/([^/]+)/)
-  const routeDocumentId = docMatch?.[1] ? decodeURIComponent(docMatch[1]) : undefined
-  const activeDocumentId =
-    routeDocumentId ||
-    (isMissTPath
-      ? uploadedDocuments.find((d) => d.id === storedActiveDocumentId)?.id || uploadedDocuments[0]?.id
-      : undefined)
+  const courseMatch = path.match(/^\/courses\/([^/]+)/)
+  const matchedCourseId = courseMatch?.[1] ? decodeURIComponent(courseMatch[1]) : undefined
+  const activeCourseId = courses.some((c) => c.id === matchedCourseId)
+    ? matchedCourseId
+    : undefined
 
   const nav = [
     { key: 'dashboard', href: isAuthenticated ? '/dashboard' : '/start', label: 'Dashboard', icon: LayoutDashboard },
@@ -416,66 +414,67 @@ export function Workspace({ children }) {
             <div className="nav-label" style={{ margin: 0 }}>
               Recents
             </div>
-            {uploadedDocuments.length > 0 && (
+            {courses.length > 0 && (
               <Link
-                to="/documents"
+                to="/dashboard"
                 className="tiny muted"
                 style={{ fontWeight: 600 }}
                 onClick={() => setOpen(false)}
               >
-                All ({uploadedDocuments.length})
+                All ({courses.length})
               </Link>
             )}
           </div>
           <div style={{ marginTop: 6, maxHeight: 220, overflowY: 'auto', overflowX: 'hidden' }}>
-            {docsLoading && uploadedDocuments.length === 0 ? (
-              <p className="tiny muted" style={{ padding: '4px 10px' }}>
-                Loading documents...
-              </p>
-            ) : uploadedDocuments.length > 0 ? (
-              uploadedDocuments
-                .filter((doc) => doc && typeof doc.id === 'string')
-                .map((doc) => {
-                  const session = documentSessions?.[doc.id]
-                  const msgCount = Array.isArray(session?.messages) ? session.messages.length : 0
-                  const hasNotes = session?.notesStatus === 'generated'
-                  const activityCount = msgCount + (hasNotes ? 1 : 0)
+            {courses.length > 0 ? (
+              courses.map((course) => {
+                const sessionDocs = courseContents?.[course.id]?.documents ?? []
+                const primaryDoc = sessionDocs[0]
+                const sessionKey = primaryDoc
+                  ? primaryDoc.backendDocumentId || primaryDoc.id
+                  : course.id
+                const session = documentSessions?.[sessionKey]
+                const msgCount = Array.isArray(session?.messages) ? session.messages.length : 0
+                const hasNotes = session?.notesStatus === 'generated'
+                const activityCount = msgCount + (hasNotes ? 1 : 0)
 
-                  return (
-                    <Link
-                      key={doc.id}
-                      to={`/documents/${encodeURIComponent(doc.id)}`}
-                      className={`side-link between ${activeDocumentId === doc.id ? 'active' : ''}`}
-                      onClick={() => {
-                        setActiveDocumentId?.(doc.id)
-                        setOpen(false)
-                      }}
-                      title={doc.original_filename || doc.title}
-                    >
-                      <span className="row" style={{ minWidth: 0, flex: 1, gap: 8 }}>
-                        <FileText size={14} style={{ flexShrink: 0 }} />
-                        <span className="truncate">{doc.title || doc.original_filename}</span>
+                return (
+                  <Link
+                    key={course.id}
+                    to={`/courses/${encodeURIComponent(course.id)}/original`}
+                    className={`side-link between ${activeCourseId === course.id ? 'active' : ''}`}
+                    onClick={() => {
+                      if (primaryDoc) {
+                        setActiveDocumentId?.(primaryDoc.backendDocumentId || primaryDoc.id)
+                      }
+                      setOpen(false)
+                    }}
+                    title={course.name}
+                  >
+                    <span className="row" style={{ minWidth: 0, flex: 1, gap: 8 }}>
+                      <FileText size={14} style={{ flexShrink: 0 }} />
+                      <span className="truncate">{course.name}</span>
+                    </span>
+                    {activityCount > 0 && (
+                      <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
+                        {hasNotes && msgCount > 0
+                          ? `Notes · ${msgCount}`
+                          : hasNotes
+                            ? 'Notes'
+                            : `${msgCount} chat`}
                       </span>
-                      {activityCount > 0 && (
-                        <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
-                          {hasNotes && msgCount > 0
-                            ? `Notes · ${msgCount}`
-                            : hasNotes
-                              ? 'Notes'
-                              : `${msgCount} chat`}
-                        </span>
-                      )}
-                    </Link>
-                  )
-                })
+                    )}
+                  </Link>
+                )
+              })
             ) : (
               <Link
-                to="/documents"
+                to="/sessions/new"
                 className="side-link muted"
                 onClick={() => setOpen(false)}
               >
-                <FileText size={14} />
-                <span className="truncate">Upload a PDF...</span>
+                <Plus size={14} />
+                <span className="truncate">New study session...</span>
               </Link>
             )}
           </div>

@@ -57,11 +57,10 @@ export function CourseCard({ course }) {
  */
 export function Dashboard() {
   const state = useAppState()
-  const { courses, documentSessions, hydrated, flashcardDecks } = state
+  const { courses, hydrated, flashcardDecks } = state
   const { documents: uploadedDocuments } = useDocuments()
   const overview = calculateLearningOverview(state)
   const [loadError, setLoadError] = useState('')
-  const hasAnySession = courses.length > 0 || uploadedDocuments.length > 0
 
   if (!hydrated) {
     return <LoadingState label="Loading your study sessions..." rows={4} />
@@ -93,11 +92,11 @@ export function Dashboard() {
         }
       />
 
-      {!hasAnySession ? (
+      {courses.length === 0 ? (
         <EmptyState
           icon={<BookOpen size={24} />}
           title="No study sessions yet"
-          description="Create a study session or upload a PDF in Documents to open Original Document, AI Notes, and MissT Tutor."
+          description="Create a study session to open Original Document, AI Notes, and MissT Tutor."
           action={
             <Link to="/sessions/new" className="button">
               <Plus size={15} /> Create New Study Session
@@ -109,23 +108,23 @@ export function Dashboard() {
           <div className="grid grid-4">
             <div className="card stat-card">
               <div className="between">
-                <span className="muted small">PDF Sessions</span>
-                <span className="stat-icon">
-                  <FileText size={17} />
-                </span>
-              </div>
-              <strong>{uploadedDocuments.length}</strong>
-              <span className="tiny muted">Synced in sidebar Recents</span>
-            </div>
-            <div className="card stat-card">
-              <div className="between">
                 <span className="muted small">Study Sessions</span>
                 <span className="stat-icon">
                   <BookOpen size={17} />
                 </span>
               </div>
               <strong>{overview.totalCoursesCount}</strong>
-              <span className="tiny muted">Saved locally</span>
+              <span className="tiny muted">Saved in workspace</span>
+            </div>
+            <div className="card stat-card">
+              <div className="between">
+                <span className="muted small">Uploaded PDFs</span>
+                <span className="stat-icon">
+                  <FileText size={17} />
+                </span>
+              </div>
+              <strong>{uploadedDocuments.length}</strong>
+              <span className="tiny muted">Saved in Documents</span>
             </div>
             <div className="card stat-card">
               <div className="between">
@@ -149,78 +148,22 @@ export function Dashboard() {
             </div>
           </div>
 
-          {uploadedDocuments.length > 0 && (
-            <div className="card panel stack" style={{ gap: 16 }}>
-              <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <div>
-                  <h2 className="section-title">PDF Study Sessions</h2>
-                  <p className="small muted">
-                    Click any PDF to resume its Original Document, AI Notes, and MissT Tutor session.
-                  </p>
-                </div>
-                <Link to="/documents" className="button secondary small-button">
-                  Manage PDFs <ArrowRight size={14} />
-                </Link>
+          <div className="card panel stack" style={{ gap: 16 }}>
+            <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 className="section-title">Active study sessions</h2>
+                <p className="small muted">Select any session to open Original Document, AI Notes, and MissT Tutor.</p>
               </div>
-              <div className="grid grid-3">
-                {uploadedDocuments.map((doc) => {
-                  const session = documentSessions?.[doc.id]
-                  const msgCount = session?.messages?.length ?? 0
-                  const hasNotes = session?.notesStatus === 'generated'
-                  return (
-                    <Link
-                      key={doc.id}
-                      to={`/documents/${encodeURIComponent(doc.id)}`}
-                      className="card course-card"
-                    >
-                      <div className="between">
-                        <div className="course-icon">
-                          <FileText size={20} />
-                        </div>
-                        <span className="pill">{hasNotes ? 'Notes ready' : 'PDF session'}</span>
-                      </div>
-                      <div>
-                        <h3 className="truncate">{doc.title}</h3>
-                        <p className="truncate" style={{ marginTop: 5 }}>
-                          {doc.original_filename}
-                        </p>
-                      </div>
-                      <div className="row muted small" style={{ flexWrap: 'wrap' }}>
-                        <span>{msgCount} MissT chat{msgCount === 1 ? '' : 's'}</span>
-                        <span>·</span>
-                        <span>{hasNotes ? 'AI Notes saved' : 'No notes yet'}</span>
-                      </div>
-                      <div
-                        className="between small"
-                        style={{ color: 'var(--primary)', fontWeight: 700, marginTop: 'auto' }}
-                      >
-                        Resume session <ArrowRight size={15} />
-                      </div>
-                    </Link>
-                  )
-                })}
-              </div>
+              <Link to="/documents" className="button secondary small-button">
+                All documents <ArrowRight size={14} />
+              </Link>
             </div>
-          )}
-
-          {courses.length > 0 && (
-            <div className="card panel stack" style={{ gap: 16 }}>
-              <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <div>
-                  <h2 className="section-title">Active study sessions</h2>
-                  <p className="small muted">Select any session to open Original Document, AI Notes, and MissT Tutor.</p>
-                </div>
-                <Link to="/documents" className="button secondary small-button">
-                  All documents <ArrowRight size={14} />
-                </Link>
-              </div>
-              <div className="grid grid-3">
-                {courses.map((course) => (
-                  <CourseCard key={course.id} course={course} />
-                ))}
-              </div>
+            <div className="grid grid-3">
+              {courses.map((course) => (
+                <CourseCard key={course.id} course={course} />
+              ))}
             </div>
-          )}
+          </div>
         </>
       )}
     </div>
