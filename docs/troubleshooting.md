@@ -186,7 +186,26 @@ _No issues recorded yet._
 
 ### UI Issues
 
-_No issues recorded yet._
+#### UI-SIDEBAR-001: Unwanted horizontal scrollbar below `Recents` caused hover blinking
+
+1. **Issue ID:** `UI-SIDEBAR-001`
+2. **Feature:** Frontend — Sidebar Navigation & `Recents` List
+3. **Problem:** A horizontal scrollbar ("slider") appeared at the bottom of the sidebar `Recents` list, and hovering over links near it caused the sidebar UI to blink repeatedly.
+4. **Error Message:** Unexpected visual behaviour: horizontal scrollbar appearing under `Recents` with rapid hover flicker/blinking when moving the cursor over items.
+5. **Location:**
+   - [frontend/src/styles/globals.css](../frontend/src/styles/globals.css) (`.sidebar`, `.side-link:hover`)
+   - [frontend/src/components/notewise/shared.jsx](../frontend/src/components/notewise/shared.jsx) (`Workspace` -> `Recents` list container)
+6. **Root Cause:** `.side-link:hover` applied `transform: translateX(3px)`, nudging hovered items 3px past the container width inside a `overflowY: 'auto'` box without `overflow-x: hidden`. Showing the horizontal scrollbar shifted the container's bottom edge and cursor target boundary, repeatedly toggling `:hover` on and off.
+7. **Solution:**
+   - Added `overflow-x: hidden` to `.sidebar` and removed `transform: translateX(3px)` from `.side-link:hover` in [frontend/src/styles/globals.css](../frontend/src/styles/globals.css).
+   - Added `overflowX: 'hidden'` on the `Recents` scroll container and `flex: 1; minWidth: 0` on row labels in [frontend/src/components/notewise/shared.jsx](../frontend/src/components/notewise/shared.jsx) so titles truncate without horizontal overflow.
+8. **Files Changed:**
+   - [frontend/src/styles/globals.css](../frontend/src/styles/globals.css)
+   - [frontend/src/components/notewise/shared.jsx](../frontend/src/components/notewise/shared.jsx)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors, `0` warnings) and `npm --prefix studyHelp\frontend run build` (`vite build` succeeded in `13.56s`).
+10. **Learning:**
+    - Never apply horizontal `translateX` shifts on `:hover` inside `overflow-y: auto` scroll containers unless `overflow-x: hidden` is explicitly set, as scrollbar appearance/disappearance causes hover flicker loops.
 
 ---
 

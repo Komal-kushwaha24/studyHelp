@@ -10,8 +10,8 @@ Feature-oriented documentation for StudyHelp PDF upload and document storage.
 | Multer PDF upload middleware (`backend/src/middleware/upload.js`) | Implemented (`memoryStorage`, single file, 20 MB, MIME filter + separate `file-type` binary signature validator) |
 | `public.documents` schema migration | Prepared (`supabase/migrations/20261216173000_create_documents_table.sql`); execution not verified |
 | Upload & document CRUD API (`POST/GET/PATCH/DELETE /api/documents`, `GET /api/documents/:id/file`) | Implemented (131 backend unit tests pass with mocked Storage/DB; live Supabase test pending) |
-| Frontend Documents library, sidebar sync, and Signed-URL PDF viewer | Implemented (`DocumentsProvider`, `documents-api.js`, `PdfViewer`, `DocumentLibrary`) |
-| PDF processing, chunking, embeddings | NOT IMPLEMENTED |
+| Frontend Documents library, split Study Session workspace, and Signed-URL PDF viewer | Implemented (`DocumentsProvider`, `documents-api.js`, `PdfViewer`, `PdfStudySessionWorkspace`, on-demand `NotesTab`, `MissTAIPanel` UI) |
+| PDF text extraction, chunking, embeddings, live Gemini RAG | NOT IMPLEMENTED |
 
 ## Documentation map
 
@@ -23,7 +23,8 @@ Feature-oriented documentation for StudyHelp PDF upload and document storage.
    Postman testing.
 3. [PDF Signed URL Retrieval & Frontend Integration](03-file-streaming-and-frontend-integration.md) —
    Short-lived signed URLs (`GET /api/documents/:id/file`), `PATCH /api/documents/:id`,
-   sidebar documents across all sessions, and Courses UI removal.
+   the split-pane **Original Document | AI Notes + MissT Tutor** Study Session
+   workspace, sidebar `Recents`, and Courses UI removal.
 
 ## Troubleshooting & Interview Prep
 
