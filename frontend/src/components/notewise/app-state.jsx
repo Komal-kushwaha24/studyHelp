@@ -56,6 +56,10 @@ function mergeSavedState(raw) {
             }
             : defaultPreferences,
         theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        focusedReading: Boolean(parsed.focusedReading),
+        notesFontSize: typeof parsed.notesFontSize === 'number'
+            ? Math.min(20, Math.max(12, parsed.notesFontSize))
+            : 14,
     };
 }
 let clientInitialized = false;
@@ -196,6 +200,7 @@ export function AppStateProvider({ children }) {
         return newCourse;
     }, []);
     const addDocument = useCallback((courseId, doc) => {
+        const docId = doc.id ?? `${courseId}-doc-${Date.now()}`;
         writeStore((prev) => {
             const content = prev.courseContents[courseId];
             if (!content)
@@ -204,7 +209,7 @@ export function AppStateProvider({ children }) {
                 {
                     ...doc,
                     lastOpened: doc.lastOpened ?? 'Not opened yet',
-                    id: `${courseId}-doc-${Date.now()}`,
+                    id: docId,
                 },
                 ...content.documents,
             ];
@@ -222,6 +227,16 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
+    }, []);
+    const setFocusedReading = useCallback((nextVal) => {
+        writeStore((prev) => ({
+            ...prev,
+            focusedReading: typeof nextVal === 'function' ? nextVal(prev.focusedReading) : Boolean(nextVal),
+        }));
+    }, []);
+    const setNotesFontSize = useCallback((size) => {
+        const clamped = Math.min(20, Math.max(12, Number(size) || 14));
+        writeStore((prev) => ({ ...prev, notesFontSize: clamped }));
     }, []);
     const renameDocument = useCallback((courseId, docId, newName) => {
         const trimmed = newName.trim();
@@ -743,6 +758,8 @@ export function AppStateProvider({ children }) {
         renameDocument,
         markDocumentOpened,
         removeDocument,
+        setFocusedReading,
+        setNotesFontSize,
         markLessonComplete,
         createQuiz,
         submitQuizAttempt,
@@ -775,6 +792,8 @@ export function AppStateProvider({ children }) {
         renameDocument,
         markDocumentOpened,
         removeDocument,
+        setFocusedReading,
+        setNotesFontSize,
         markLessonComplete,
         createQuiz,
         submitQuizAttempt,

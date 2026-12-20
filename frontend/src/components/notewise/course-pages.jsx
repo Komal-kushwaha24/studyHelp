@@ -1,132 +1,327 @@
-import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, FileText, Layers3, MessageCircle, Target, Upload, } from 'lucide-react';
-import { useAppState } from './app-state';
-import { DocumentLibrary } from './documents-pages';
-import { CourseTabs, NotFoundCard, PageHeader } from './shared';
-function docStatusClass(status) {
-    if (status === 'Ready')
-        return 'green';
-    if (status === 'Failed')
-        return 'red';
-    if (status === 'Processing')
-        return 'yellow';
-    return '';
-}
+import { useCallback, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Eye, EyeOff, FileText, PanelRightOpen, Plus } from 'lucide-react'
+import { EmptyState, LoadingState } from '@/components/ui'
+import { useAppState } from './app-state'
+import { CourseWorkspaceProvider, useCourseWorkspace } from './course-workspace-context'
+import { AddSourcesModal } from './documents-pages'
+import { MissTAIPanel } from './misst-ai-panel'
+import { PdfViewer } from './pdf-viewer'
+import { CourseTabs, NotFoundCard, PageHeader } from './shared'
+
 function getActiveSection(pathname, courseId) {
-    const base = `/courses/${courseId}`;
-    if (pathname === base)
-        return '';
-    const rest = pathname.slice(base.length + 1);
-    return rest.split('/')[0] ?? '';
+  const base = `/courses/${encodeURIComponent(courseId)}`
+  const rawBase = `/courses/${courseId}`
+  if (pathname === base || pathname === rawBase) return 'original'
+  const rest = pathname.startsWith(base)
+    ? pathname.slice(base.length + 1)
+    : pathname.slice(rawBase.length + 1)
+  const seg = rest.split('/')[0] ?? 'original'
+  if (seg === 'documents' || seg === 'tutor' || seg === 'misst-ai') return 'original'
+  return seg
 }
-function CourseTop({ course, active }) {
-    return (<>
-      <Link to="/courses" className="row small muted" style={{ marginBottom: 18 }}>
-        <ArrowLeft size={14}/> My Courses
-      </Link>
-      <PageHeader title={course.name} description={course.description || 'Your study materials and practice tools in one place.'} action={<Link className="button secondary small-button" to={`/courses/${course.id}/documents`}>
-            <Upload size={15}/> Add documents
-          </Link>}/>
-      <CourseTabs id={course.id} active={active}/>
-    </>);
-}
-export function CourseShell({ courseId, children, }) {
-    const { pathname } = useLocation();
-    const { courses, hydrated } = useAppState();
-    const course = courses.find((item) => item.id === courseId);
-    if (!hydrated && !course) {
-        return (<div className="card panel stack">
-        <span className="small muted">Loading course...</span>
-      </div>);
-    }
-    if (!course) {
-        return (<NotFoundCard title="Course not found" description="We couldn't find that course in your workspace." ctaHref="/courses" ctaLabel="Back to My Courses"/>);
-    }
-    const active = getActiveSection(pathname, courseId);
-    return (<>
-      <CourseTop course={course} active={active}/>
-      {children}
-    </>);
-}
-export function CourseOverview({ courseId }) {
-    const { courses, quizzes, quizAttempts, flashcardDecks, getCourseContent } = useAppState();
-    const course = courses.find((item) => item.id === courseId);
-    const content = getCourseContent(courseId);
-    if (!course || !content)
-        return null;
-    const courseQuizzesCount = quizzes.filter((q) => q.courseId === courseId).length;
-    const courseAttempts = quizAttempts.filter((a) => a.courseId === courseId);
-    const courseDecksCount = flashcardDecks.filter((d) => d.courseId === courseId).length;
-    const latestAttempt = courseAttempts[0];
-    return (<>
-      <div className="grid grid-4">
-        {[
-            ['Documents', String(content.documents.length)],
-            ['Quizzes', String(courseQuizzesCount)],
-            ['Flashcard decks', String(courseDecksCount)],
-            ['Latest quiz score', latestAttempt ? `${latestAttempt.score}%` : 'Not attempted'],
-        ].map(([label, value]) => (<div className="card stat-card" key={label}>
-            <span className="small muted">{label}</span>
-            <strong>{value}</strong>
-          </div>))}
-      </div>
 
-      <div className="grid grid-2" style={{ marginTop: 20 }}>
-        <div className="card panel">
-          <h2 className="section-title">Your course toolkit</h2>
-          <p className="small muted">Choose how you want to study today.</p>
-          {[
-            [FileText, 'Document Library', 'documents'],
-            [MessageCircle, 'Ask MissTea', 'tutor'],
-            [Target, 'Quizzes', 'quizzes'],
-            [Layers3, 'Flashcards', 'flashcards'],
-        ].map(([Icon, label, slug]) => (<Link to={`/courses/${courseId}/${slug}`} className="between list-row" key={slug}>
-              <span className="row">
-                <span className="stat-icon">
-                  <Icon size={17}/>
-                </span>
-                <strong className="small">{label}</strong>
-              </span>
-              <ChevronRight size={16} className="muted"/>
-            </Link>))}
-        </div>
+/**
+ * Unified 5-tab split-pane Study Session (Course) Workspace.
+ * Uses ONLY real courses & material items stored in existing `app-state.jsx`.
+ * Zero hardcoded fake PDFs, zero fake AI content, zero fake citations.
+ */
+export function CourseShell({ courseId, children }) {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const { courses, courseContents, hydrated, focusedReading, setFocusedReading } = useAppState()
 
-        <div className="card panel">
-          <div className="between">
-            <div>
-              <h2 className="section-title">Recent documents</h2>
-              <p className="small muted">Your course files</p>
-            </div>
-            <Link to={`/courses/${courseId}/documents`} className="small" style={{ color: 'var(--primary)' }}>
-              View all →
-            </Link>
+  const decodedId = (() => {
+    try {
+      return decodeURIComponent(courseId)
+    } catch {
+      return courseId
+    }
+  })()
+
+  const course = useMemo(
+    () => courses.find((c) => c.id === decodedId),
+    [courses, decodedId],
+  )
+
+  const docs = useMemo(
+    () => (course ? courseContents[course.id]?.documents ?? [] : []),
+    [course, courseContents],
+  )
+
+  const docParam = searchParams.get('doc')
+  const [manualSelectedIds, setSelectedDocumentIds] = useState(null)
+  const [pendingMissTPrompt, setPendingMissTPrompt] = useState(null)
+  const [importOpen, setImportOpen] = useState(false)
+
+  const selectedDocumentIds = useMemo(() => {
+    const base =
+      manualSelectedIds !== null
+        ? manualSelectedIds
+        : docParam && docs.some((d) => d.id === docParam)
+          ? [docParam]
+          : []
+    return base.filter((id) => docs.some((d) => d.id === id))
+  }, [manualSelectedIds, docParam, docs])
+
+  const jumpToSource = useCallback(
+    ({ documentId }) => {
+      if (!course || !documentId) return
+      setSelectedDocumentIds([documentId])
+      if (!pathname.endsWith('/original')) {
+        navigate(`/courses/${encodeURIComponent(course.id)}/original`)
+      }
+    },
+    [course, navigate, pathname],
+  )
+
+  const askMissT = useCallback(
+    (promptText) => {
+      if (focusedReading) setFocusedReading(false)
+      setPendingMissTPrompt(promptText)
+    },
+    [focusedReading, setFocusedReading],
+  )
+
+  const consumePendingPrompt = useCallback(() => setPendingMissTPrompt(null), [])
+
+  const contextValue = useMemo(
+    () => ({
+      course,
+      docs,
+      selectedDocumentIds,
+      setSelectedDocumentIds,
+      jumpToSource,
+      askMissT,
+      openImportModal: () => setImportOpen(true),
+    }),
+    [course, docs, selectedDocumentIds, jumpToSource, askMissT],
+  )
+
+  if (!hydrated && !course) {
+    return <LoadingState label="Loading study session..." rows={4} />
+  }
+
+  if (!course) {
+    return (
+      <NotFoundCard
+        title="Study session not found"
+        description="That study session (course) is not in your workspace yet."
+        ctaHref="/dashboard"
+        ctaLabel="Back to My Study Sessions"
+      />
+    )
+  }
+
+  const activeTab = getActiveSection(pathname, course.id)
+  const isAllSelected = selectedDocumentIds.length === 0
+
+  return (
+    <CourseWorkspaceProvider value={contextValue}>
+      <div className="reveal">
+        <Link to="/dashboard" className="row small muted" style={{ marginBottom: 10 }}>
+          <ArrowLeft size={14} /> My Study Sessions
+        </Link>
+
+        <div className="course-ws-header">
+          <div className="row" style={{ gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
+            <h1 style={{ fontSize: 24 }}>{course.name}</h1>
+            <span className="pill">
+              {docs.length} item{docs.length === 1 ? '' : 's'}
+            </span>
           </div>
 
-          {content.documents.length > 0 ? (content.documents.slice(0, 4).map((doc) => (<Link to={`/courses/${courseId}/documents/${encodeURIComponent(doc.id)}`} className="between list-row" key={doc.id}>
-                <span className="row" style={{ minWidth: 0 }}>
-                  <span className="stat-icon">
-                    <FileText size={16}/>
-                  </span>
-                  <span style={{ minWidth: 0 }}>
-                    <strong className="small" style={{ overflowWrap: 'anywhere' }}>
-                      {doc.name}
-                    </strong>
-                    <span className="tiny muted" style={{ display: 'block' }}>
-                      {doc.type} · {doc.size}
-                    </span>
-                  </span>
-                </span>
-                <span className={`pill ${docStatusClass(doc.status)}`}>{doc.status}</span>
-              </Link>))) : (<div className="empty" style={{ padding: '26px 12px' }}>
-              <strong>No documents added yet</strong>
-              <p className="small muted" style={{ marginTop: 6 }}>
-                Add files inside the course Document Library.
-              </p>
-            </div>)}
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="focused-toggle"
+              aria-pressed={focusedReading}
+              onClick={() => setFocusedReading((prev) => !prev)}
+            >
+              {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
+              <span>{focusedReading ? 'Show MissT AI' : 'Hide MissT AI'}</span>
+            </button>
+            <button
+              type="button"
+              className="button secondary small-button"
+              onClick={() => setImportOpen(true)}
+            >
+              <Plus size={14} /> Add Material
+            </button>
+          </div>
+        </div>
+
+        <CourseTabs id={course.id} active={activeTab} />
+
+        <div className={`course-split ${focusedReading ? 'course-split--focused' : ''}`}>
+          <div className="course-split-main stack" style={{ gap: 14, minWidth: 0 }}>
+            {docs.length > 0 && (
+              <div className="source-pills" aria-label="Select study session materials">
+                <button
+                  type="button"
+                  className={`source-pill ${isAllSelected ? 'active' : ''}`}
+                  onClick={() => setSelectedDocumentIds([])}
+                >
+                  All Material ({docs.length})
+                </button>
+                {docs.map((doc) => {
+                  const selected = selectedDocumentIds.includes(doc.id)
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      className={`source-pill ${selected ? 'active' : ''}`}
+                      onClick={() => setSelectedDocumentIds([doc.id])}
+                    >
+                      <span className="truncate" style={{ maxWidth: 180 }}>
+                        {doc.name}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {children}
+          </div>
+
+          {!focusedReading ? (
+            <MissTAIPanel
+              courseName={course.name}
+              selectedCount={selectedDocumentIds.length}
+              totalCount={docs.length}
+              onViewSource={jumpToSource}
+              onCollapse={() => setFocusedReading(true)}
+              pendingPrompt={pendingMissTPrompt}
+              onConsumePendingPrompt={consumePendingPrompt}
+            />
+          ) : (
+            <button
+              type="button"
+              className="button secondary small-button"
+              style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 30 }}
+              onClick={() => setFocusedReading(false)}
+            >
+              <Eye size={14} /> Open MissT AI
+            </button>
+          )}
         </div>
       </div>
-    </>);
+
+      {importOpen && (
+        <AddSourcesModal
+          courseId={course.id}
+          courseName={course.name}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
+    </CourseWorkspaceProvider>
+  )
 }
-export function Documents({ courseId }) {
-    return <DocumentLibrary lockedCourseId={courseId}/>;
+
+export function OriginalContentTab() {
+  const { docs, selectedDocumentIds, setSelectedDocumentIds, openImportModal } =
+    useCourseWorkspace()
+
+  if (docs.length === 0) {
+    return (
+      <EmptyState
+        icon={<FileText size={24} />}
+        title="No study material added yet"
+        description="Attach PDF metadata (UI only) or paste study text to view it inside this study session."
+        action={
+          <button type="button" className="button small-button" onClick={openImportModal}>
+            <Plus size={14} /> Add study material
+          </button>
+        }
+      />
+    )
+  }
+
+  const activeDoc =
+    selectedDocumentIds.length === 1
+      ? docs.find((d) => d.id === selectedDocumentIds[0])
+      : null
+
+  if (activeDoc) {
+    return <PdfViewer doc={activeDoc} />
+  }
+
+  return (
+    <div className="source-grid">
+      {docs.map((doc) => (
+        <div key={doc.id} className="card source-card stack" style={{ gap: 12 }}>
+          <div className="between">
+            <span className="stat-icon">
+              <FileText size={18} />
+            </span>
+            <span className="pill">
+              {doc.sourceType === 'text' ? 'Pasted text' : 'Pending upload'}
+            </span>
+          </div>
+
+          <div className="stack" style={{ gap: 4 }}>
+            <strong className="small">{doc.name}</strong>
+            <span className="tiny muted">
+              {doc.type} · {doc.size}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className="button secondary small-button"
+            style={{ marginTop: 'auto', alignSelf: 'start' }}
+            onClick={() => setSelectedDocumentIds([doc.id])}
+          >
+            Open
+          </button>
+        </div>
+      ))}
+
+      <button type="button" className="source-card-import" onClick={openImportModal}>
+        <Plus size={22} style={{ color: 'var(--primary)' }} />
+        <strong className="small">Add study material</strong>
+        <span className="tiny muted">Upload PDF (UI) or Paste Text</span>
+      </button>
+    </div>
+  )
+}
+
+export function StandaloneMissTAIPage() {
+  const { courses, courseContents } = useAppState()
+  const [selectedCourseId, setSelectedCourseId] = useState(courses[0]?.id ?? '')
+  const selectedCourse = courses.find((c) => c.id === selectedCourseId)
+  const docs = selectedCourseId ? courseContents[selectedCourseId]?.documents ?? [] : []
+
+  return (
+    <div className="reveal stack" style={{ gap: 18 }}>
+      <PageHeader
+        title="MissT AI"
+        description="Document-grounded assistant UI scoped to your selected study session. Backend RAG connects later."
+      />
+      {courses.length > 0 && (
+        <div className="card panel row" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <strong className="small">Study session:</strong>
+          <select
+            className="field"
+            style={{ width: 'auto', minWidth: 220 }}
+            value={selectedCourseId}
+            onChange={(e) => setSelectedCourseId(e.target.value)}
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <MissTAIPanel
+        courseName={selectedCourse?.name ?? ''}
+        selectedCount={docs.length}
+        totalCount={docs.length}
+      />
+    </div>
+  )
 }

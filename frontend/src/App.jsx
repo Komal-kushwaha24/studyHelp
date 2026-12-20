@@ -1,13 +1,41 @@
 import { Component, useEffect } from 'react'
-import { BrowserRouter, Link, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import {
+  BrowserRouter,
+  Link,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from 'react-router-dom'
+import { AnalyticsPage } from '@/components/notewise/analytics-page'
 import { AppStateProvider } from '@/components/notewise/app-state'
 import { AuthPage } from '@/components/notewise/auth'
 import { AuthProvider, GuestRoute, ProtectedRoute } from '@/components/notewise/auth-context'
-import { CourseOverview, CourseShell, Documents } from '@/components/notewise/course-pages'
+import {
+  CourseShell,
+  OriginalContentTab,
+  StandaloneMissTAIPage,
+} from '@/components/notewise/course-pages'
 import { DocumentLibrary, DocumentReader } from '@/components/notewise/documents-pages'
+import {
+  CourseFlashcardsTab,
+  FlashcardStudyRoute,
+  FlashcardsPage,
+} from '@/components/notewise/flashcards-page'
 import { MarketingPage } from '@/components/notewise/landing'
+import { NotesTab } from '@/components/notewise/notes-tab'
 import { PremiumLanding } from '@/components/notewise/premium-landing'
+import {
+  CourseQuizzesTab,
+  QuizRunnerRoute,
+  QuizzesPage,
+} from '@/components/notewise/quizzes-page'
+import { SettingsPage } from '@/components/notewise/settings-page'
 import { NotFoundCard, Workspace } from '@/components/notewise/shared'
+import { SummaryTab } from '@/components/notewise/summary-tab'
+import { CreateStudySessionFlow } from '@/components/notewise/welcome-session-hub'
 import { Courses, Dashboard } from '@/components/notewise/workspace-pages'
 import { Button, ErrorState, buttonVariants } from '@/components/ui'
 
@@ -27,11 +55,11 @@ const ROUTE_TITLES = {
 
 function getRouteTitle(pathname) {
   if (ROUTE_TITLES[pathname]) return ROUTE_TITLES[pathname]
-  if (/^\/documents\/[^/]+$/.test(pathname)) return 'Document Reader — StudyHelp'
-  if (/^\/courses\/[^/]+\/documents\/[^/]+$/.test(pathname)) return 'Document Reader — StudyHelp'
-  if (/^\/courses\/[^/]+\/documents$/.test(pathname)) return 'Course Documents — StudyHelp'
-  if (/^\/courses\/[^/]+$/.test(pathname)) return 'Course Overview — StudyHelp'
-  if (/^\/(tutor|quizzes|flashcards|analytics|settings)/.test(pathname)) return 'StudyHelp'
+  if (/^\/documents\/[^/]+$/.test(pathname)) return 'Document Viewer — StudyHelp'
+  if (/^\/courses\/[^/]+/.test(pathname)) return 'Study Workspace — StudyHelp'
+  if (/^\/quizzes\/[^/]+/.test(pathname)) return 'AI Quizzes — StudyHelp'
+  if (/^\/flashcards\/[^/]+/.test(pathname)) return 'AI Flashcards — StudyHelp'
+  if (/^\/settings\//.test(pathname)) return 'Settings — StudyHelp'
   return 'Page not found — StudyHelp'
 }
 
@@ -116,19 +144,19 @@ function CourseLayout() {
   )
 }
 
-function CourseOverviewRoute() {
+function CourseFlashcardsRoute() {
   const { courseId = '' } = useParams()
-  return <CourseOverview courseId={courseId} />
+  return <CourseFlashcardsTab courseId={decodeURIComponent(courseId)} />
 }
 
-function CourseDocumentsRoute() {
+function CourseQuizzesRoute() {
   const { courseId = '' } = useParams()
-  return <Documents key={courseId} courseId={courseId} />
+  return <CourseQuizzesTab courseId={decodeURIComponent(courseId)} />
 }
 
-function CourseDocumentReaderRoute() {
-  const { courseId = '', docId = '' } = useParams()
-  return <DocumentReader key={`${courseId}-${docId}`} courseId={courseId} docId={docId} />
+function CourseIndexRedirect() {
+  const { courseId = '' } = useParams()
+  return <Navigate to={`/courses/${encodeURIComponent(courseId)}/original`} replace />
 }
 
 function DocumentReaderRoute() {
@@ -159,10 +187,13 @@ export default function App() {
           <AuthProvider>
             <RouteEffects />
             <Routes>
+              {/* Public Marketing */}
               <Route path="/" element={<PremiumLanding />} />
               <Route path="/features" element={<MarketingPage page="features" />} />
               <Route path="/how-it-works" element={<MarketingPage page="how-it-works" />} />
               <Route path="/about" element={<MarketingPage page="about" />} />
+
+              {/* Auth Flows (preserves existing GuestRoute guards) */}
               <Route
                 path="/login"
                 element={
@@ -182,6 +213,12 @@ export default function App() {
               <Route path="/forgot-password" element={<AuthPage page="forgot-password" />} />
               <Route path="/reset-password" element={<AuthPage page="reset-password" />} />
 
+              {/* Pre-login Mindgrasp-inspired entry screen */}
+              <Route element={<WorkspaceLayout />}>
+                <Route path="/start" element={<CreateStudySessionFlow />} />
+              </Route>
+
+              {/* Protected Authenticated Workspace (preserves existing ProtectedRoute guard) */}
               <Route
                 element={
                   <ProtectedRoute>
@@ -190,80 +227,30 @@ export default function App() {
                 }
               >
                 <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/sessions/new" element={<CreateStudySessionFlow />} />
                 <Route path="/courses" element={<Courses />} />
                 <Route path="/documents" element={<DocumentLibrary />} />
                 <Route path="/documents/:docId" element={<DocumentReaderRoute />} />
                 <Route path="/courses/:courseId" element={<CourseLayout />}>
-                  <Route index element={<CourseOverviewRoute />} />
-                  <Route path="documents" element={<CourseDocumentsRoute />} />
-                  <Route path="documents/:docId" element={<CourseDocumentReaderRoute />} />
-                  <Route
-                    path="*"
-                    element={
-                      <NotFoundCard
-                        title="Section not available yet"
-                        description="This course section has not been added yet."
-                        ctaHref="/courses"
-                        ctaLabel="Back to My Courses"
-                      />
-                    }
-                  />
+                  <Route index element={<CourseIndexRedirect />} />
+                  <Route path="original" element={<OriginalContentTab />} />
+                  <Route path="documents" element={<CourseIndexRedirect />} />
+                  <Route path="notes" element={<NotesTab />} />
+                  <Route path="summary" element={<SummaryTab />} />
+                  <Route path="flashcards" element={<CourseFlashcardsRoute />} />
+                  <Route path="quizzes" element={<CourseQuizzesRoute />} />
+                  <Route path="misst-ai" element={<CourseIndexRedirect />} />
+                  <Route path="tutor" element={<CourseIndexRedirect />} />
+                  <Route path="*" element={<CourseIndexRedirect />} />
                 </Route>
-                <Route
-                  path="/tutor/*"
-                  element={
-                    <NotFoundCard
-                      title="MissTea coming soon"
-                      description="The MissTea AI tutor view has not been added yet."
-                      ctaHref="/documents"
-                      ctaLabel="Open Document Library"
-                    />
-                  }
-                />
-                <Route
-                  path="/quizzes/*"
-                  element={
-                    <NotFoundCard
-                      title="Quizzes coming soon"
-                      description="The Quizzes section has not been added yet."
-                      ctaHref="/documents"
-                      ctaLabel="Open Document Library"
-                    />
-                  }
-                />
-                <Route
-                  path="/flashcards/*"
-                  element={
-                    <NotFoundCard
-                      title="Flashcards coming soon"
-                      description="The Flashcards section has not been added yet."
-                      ctaHref="/documents"
-                      ctaLabel="Open Document Library"
-                    />
-                  }
-                />
-                <Route
-                  path="/analytics/*"
-                  element={
-                    <NotFoundCard
-                      title="Analytics coming soon"
-                      description="The Analytics section has not been added yet."
-                      ctaHref="/dashboard"
-                      ctaLabel="Back to Dashboard"
-                    />
-                  }
-                />
-                <Route
-                  path="/settings/*"
-                  element={
-                    <NotFoundCard
-                      title="Settings coming soon"
-                      description="The Settings section has not been added yet."
-                      ctaHref="/dashboard"
-                      ctaLabel="Back to Dashboard"
-                    />
-                  }
-                />
+                <Route path="/misst-ai" element={<StandaloneMissTAIPage />} />
+                <Route path="/tutor/*" element={<Navigate to="/misst-ai" replace />} />
+                <Route path="/quizzes" element={<QuizzesPage />} />
+                <Route path="/quizzes/:quizId" element={<QuizRunnerRoute />} />
+                <Route path="/flashcards" element={<FlashcardsPage />} />
+                <Route path="/flashcards/:deckId" element={<FlashcardStudyRoute />} />
+                <Route path="/analytics/*" element={<AnalyticsPage />} />
+                <Route path="/settings/*" element={<SettingsPage />} />
               </Route>
 
               <Route path="*" element={<NotFoundView />} />
