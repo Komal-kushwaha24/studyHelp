@@ -1,7 +1,10 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
-import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Check, CheckCircle2, ChevronDown, Compass, FileText, GraduationCap, Layers3, Menu, MessageCircle, Play, Plus, Sparkles, Target, TrendingUp, X, Zap, } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, Check, CheckCircle2, ChevronDown, Compass, FileText, GraduationCap, Layers3, LayoutDashboard, LogOut, Menu, MessageCircle, Play, Plus, Sparkles, Target, TrendingUp, UserRound, X, Zap, } from 'lucide-react';
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/dropdown';
+import { clearInMemoryWorkspaceCache } from './app-state';
+import { useAuth } from './auth-context';
 const tools = [
     { id: 'tutor', label: 'MissT AI', icon: MessageCircle },
     { id: 'quiz', label: 'Quizzes', icon: Target },
@@ -20,7 +23,23 @@ function Logo() {
     </Link>);
 }
 function Header() {
+    const navigate = useNavigate();
+    const { status, user, logout } = useAuth();
     const [open, setOpen] = useState(false);
+
+    const isLoading = status === 'loading';
+    const isAuthenticated = status === 'authenticated';
+    const displayName = user?.name?.trim?.() || 'Account';
+    const initial = displayName[0]?.toUpperCase() || 'S';
+
+    async function handleLogout() {
+        const currentUserId = user?.id;
+        setOpen(false);
+        await logout();
+        clearInMemoryWorkspaceCache(currentUserId);
+        navigate('/', { replace: true });
+    }
+
     useEffect(() => {
         if (!open)
             return;
@@ -40,12 +59,43 @@ function Header() {
           <Link to="/about">About</Link>
         </nav>
         <div className="nw-nav-actions">
-          <Link to="/login" className="nw-login">
-            Log in
-          </Link>
-          <Link to="/signup" className="nw-button nw-button-light nw-nav-cta">
-            Get started <ArrowUpRight size={15}/>
-          </Link>
+          {isLoading ? (<span className="nw-auth-loading" role="status" aria-live="polite">
+              Checking session...
+            </span>) : isAuthenticated ? (<>
+              <Link to="/dashboard" className="nw-button nw-button-light nw-nav-cta">
+                Go to Dashboard <ArrowUpRight size={15}/>
+              </Link>
+              <div className="nw-auth-dropdown">
+                <Dropdown direction="down" align="right" ariaLabel="Account menu" trigger={({ open: menuOpen, toggle }) => (<button type="button" className="nw-avatar-trigger" aria-expanded={menuOpen} aria-haspopup="menu" onClick={toggle}>
+                      <span className="nw-avatar-badge">{initial}</span>
+                      <span className="nw-avatar-name">{displayName}</span>
+                      <ChevronDown size={14}/>
+                    </button>)}>
+                  {(close) => (<>
+                      <DropdownItem href="/dashboard" icon={<LayoutDashboard size={14}/>} onClick={close}>
+                        Dashboard
+                      </DropdownItem>
+                      <DropdownItem href="/settings/profile" icon={<UserRound size={14}/>} onClick={close}>
+                        Profile Settings
+                      </DropdownItem>
+                      <DropdownSeparator />
+                      <DropdownItem icon={<LogOut size={14}/>} onClick={() => {
+                    close();
+                    handleLogout();
+                }}>
+                        Log out
+                      </DropdownItem>
+                    </>)}
+                </Dropdown>
+              </div>
+            </>) : (<>
+              <Link to="/login" className="nw-login">
+                Log in
+              </Link>
+              <Link to="/signup" className="nw-button nw-button-light nw-nav-cta">
+                Get started <ArrowUpRight size={15}/>
+              </Link>
+            </>)}
           <button type="button" className="nw-menu-toggle" aria-expanded={open} aria-label={open ? 'Close navigation' : 'Open navigation'} onClick={() => setOpen(!open)}>
             {open ? <X size={22}/> : <Menu size={22}/>}
           </button>
@@ -61,12 +111,27 @@ function Header() {
           <Link to="/about" onClick={() => setOpen(false)}>
             About
           </Link>
-          <Link to="/login" onClick={() => setOpen(false)}>
-            Log in
-          </Link>
-          <Link to="/signup" onClick={() => setOpen(false)}>
-            Get started <ArrowRight size={15}/>
-          </Link>
+          {isLoading ? (<span className="nw-mobile-status" role="status" aria-live="polite">
+              Checking session...
+            </span>) : isAuthenticated ? (<>
+              <Link to="/dashboard" onClick={() => setOpen(false)}>
+                Go to Dashboard <ArrowRight size={15}/>
+              </Link>
+              <Link to="/settings/profile" onClick={() => setOpen(false)}>
+                Profile Settings <ArrowRight size={15}/>
+              </Link>
+              <button type="button" onClick={handleLogout}>
+                <span>Log out</span>
+                <LogOut size={15}/>
+              </button>
+            </>) : (<>
+              <Link to="/login" onClick={() => setOpen(false)}>
+                Log in
+              </Link>
+              <Link to="/signup" onClick={() => setOpen(false)}>
+                Get started <ArrowRight size={15}/>
+              </Link>
+            </>)}
         </nav>)}
     </header>);
 }
@@ -255,6 +320,7 @@ function ProductWindow() {
     </div>);
 }
 function Hero() {
+    const { status } = useAuth();
     const ref = useRef(null);
     const reduce = useReducedMotion();
     const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end start'] });
@@ -279,9 +345,13 @@ function Hero() {
             flashcards, and spot weak topics early.
           </motion.p>
           <motion.div variants={rise} className="nw-hero-actions">
-            <Link to="/signup" className="nw-button nw-button-primary">
-              Get started <ArrowUpRight size={17}/>
-            </Link>
+            {status === 'loading' ? (<span className="nw-button nw-button-primary" style={{ opacity: 0.78, cursor: 'default' }} role="status" aria-live="polite">
+                Checking session...
+              </span>) : status === 'authenticated' ? (<Link to="/dashboard" className="nw-button nw-button-primary">
+                Go to Dashboard <ArrowUpRight size={17}/>
+              </Link>) : (<Link to="/signup" className="nw-button nw-button-primary">
+                Get started <ArrowUpRight size={17}/>
+              </Link>)}
             <a href="#how-it-works" className="nw-play-link">
               <span>
                 <Play size={13} fill="currentColor"/>
@@ -628,6 +698,8 @@ function Closing() {
     </section>);
 }
 function Footer() {
+    const { status } = useAuth();
+    const isAuthenticated = status === 'authenticated';
     return (<footer className="nw-footer">
       <div className="nw-container">
         <div className="nw-footer-top">
@@ -644,14 +716,16 @@ function Footer() {
               <span>EXPLORE</span>
               <a href="#toolkit">The toolkit</a>
               <a href="#how-it-works">How it works</a>
-              <Link to="/dashboard">Open workspace demo</Link>
+              <Link to="/dashboard">
+                {isAuthenticated ? 'Go to Dashboard' : 'Open workspace demo'}
+              </Link>
             </div>
             <div>
               <span>STUDYHELP</span>
               <Link to="/features">Features</Link>
               <Link to="/how-it-works">5-Step Flow</Link>
               <Link to="/about">About</Link>
-              <Link to="/login">Log in</Link>
+              {status === 'loading' ? null : isAuthenticated ? (<Link to="/settings/profile">Profile Settings</Link>) : (<Link to="/login">Log in</Link>)}
             </div>
           </div>
         </div>

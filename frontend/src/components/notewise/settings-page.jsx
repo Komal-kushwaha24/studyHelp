@@ -1,7 +1,11 @@
 import { useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, AlertTriangle, Eye, EyeOff, LogOut, Trash2 } from 'lucide-react'
-import { clearWorkspaceStorageForUser, useAppState } from './app-state'
+import {
+  clearInMemoryWorkspaceCache,
+  clearWorkspaceStorageForUser,
+  useAppState,
+} from './app-state'
 import { useAuth } from './auth-context'
 import { Modal, PageHeader } from './shared'
 
@@ -109,8 +113,10 @@ export function SettingsPage() {
               type="button"
               className="button secondary small-button"
               onClick={async () => {
+                const currentUserId = user?.id
                 await logout()
-                navigate('/login', { replace: true })
+                clearInMemoryWorkspaceCache(currentUserId)
+                navigate('/', { replace: true })
               }}
             >
               <LogOut size={14} /> Sign out

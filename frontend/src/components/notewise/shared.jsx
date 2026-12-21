@@ -35,7 +35,7 @@ import {
   Tabs,
   buttonVariants,
 } from '@/components/ui'
-import { useAppState } from './app-state'
+import { clearInMemoryWorkspaceCache, useAppState } from './app-state'
 import { useAuth } from './auth-context'
 import { useDocuments } from './documents-context'
 import { useStudySessions } from './study-sessions-context'
@@ -359,9 +359,11 @@ export function Workspace({ children }) {
                   label: 'Sign out',
                   icon: <LogOut size={14} />,
                   onClick: async () => {
+                    const currentUserId = user?.id
                     setOpen(false)
                     await logout()
-                    navigate('/login', { replace: true })
+                    clearInMemoryWorkspaceCache(currentUserId)
+                    navigate('/', { replace: true })
                   },
                   separatorBefore: true,
                 },

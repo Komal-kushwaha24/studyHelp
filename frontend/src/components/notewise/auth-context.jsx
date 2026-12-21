@@ -18,7 +18,7 @@ import {
   registerUser,
 } from '@/lib/auth-api'
 
-const AuthContext = createContext(null)
+export const AuthContext = createContext(null)
 
 /**
  * Store authentication state (accessToken, user, status) strictly in React
@@ -210,9 +210,27 @@ export function ProtectedRoute({ children }) {
  */
 export function GuestRoute({ children }) {
   const { status } = useAuth()
+  const location = useLocation()
+
+  if (status === 'loading') {
+    return (
+      <div className="grid min-h-screen place-items-center p-6">
+        <div className="w-full max-w-md">
+          <LoadingState label="Checking your session..." rows={3} />
+        </div>
+      </div>
+    )
+  }
 
   if (status === 'authenticated') {
-    return <Navigate to="/dashboard" replace />
+    const requestedPath = location.state?.from?.pathname
+    const target =
+      requestedPath &&
+      requestedPath !== '/login' &&
+      requestedPath !== '/signup'
+        ? `${requestedPath}${location.state?.from?.search || ''}`
+        : '/dashboard'
+    return <Navigate to={target} replace />
   }
 
   return children

@@ -24,6 +24,15 @@ export function clearWorkspaceStorageForUser(scopeId) {
         // Ignore storage access errors
     }
 }
+/**
+ * Evict only the in-memory workspace cache entry on sign-out so the previous
+ * user's cached state cannot remain in memory after logout.
+ */
+export function clearInMemoryWorkspaceCache(scopeId) {
+    if (!scopeId)
+        return;
+    scopeCache.delete(scopeId);
+}
 function mergeSavedState(raw) {
     if (!raw || typeof raw !== 'object')
         return emptyWorkspaceState;
