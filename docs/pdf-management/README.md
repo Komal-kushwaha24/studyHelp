@@ -9,7 +9,7 @@ Feature-oriented documentation for StudyHelp PDF upload and document storage.
 | Supabase Storage client (`backend/src/config/supabase.js`) | Implemented (requires `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env` + private `study-materials` bucket) |
 | Multer PDF upload middleware (`backend/src/middleware/upload.js`) | Implemented (`memoryStorage`, single file, 20 MB, MIME filter + separate `file-type` binary signature validator) |
 | `public.documents` schema migration | Prepared (`supabase/migrations/20261216173000_create_documents_table.sql`); execution not verified |
-| Upload & document CRUD API (`POST/GET/PATCH/DELETE /api/documents`, `GET /api/documents/:id/file`) | Implemented (131 backend unit tests pass with mocked Storage/DB; live Supabase test pending) |
+| Upload & document CRUD API (`POST/GET/PATCH/DELETE /api/documents`, `GET /api/documents/:id/file`) | Implemented (132 backend unit tests pass with mocked Storage/DB; live Supabase test pending) |
 | Frontend Documents library, split Study Session workspace, and Signed-URL PDF viewer | Implemented (`DocumentsProvider`, `documents-api.js`, `PdfViewer`, `PdfStudySessionWorkspace`, on-demand `NotesTab`, `MissTAIPanel` UI) |
 | PDF text extraction, chunking, embeddings, live Gemini RAG | NOT IMPLEMENTED |
 

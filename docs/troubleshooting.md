@@ -182,7 +182,35 @@ _No issues recorded yet._
 
 ### State Management
 
-_No issues recorded yet._
+#### FE-STATE-001: Multi-user data leaked on shared browser via global `localStorage` key and un-keyed `DocumentsProvider` state
+
+1. **Issue ID:** `FE-STATE-001`
+2. **Feature:** Multi-User Data Isolation (Authentication, Documents Library, Study Sessions, AI Notes, MissT Tutor UI)
+3. **Problem:** When User A logged out and User B logged in on the same PC/browser, User B could see User A's Study Sessions (`Recents`, `Dashboard`), attached document links, saved `AI Notes` / `MissT Tutor` session chats, and cached `DocumentsProvider` list during user switches instead of strict per-user isolation.
+4. **Error Message:** Cross-account workspace state leak across sequential logins in the same browser (`localStorage` key `studyhelp-workspace-v2` shared across accounts, plus stale `DocumentsProvider` state when transitioning between `userA` and `userB`).
+5. **Location:**
+   - [frontend/src/components/notewise/app-state.jsx](../frontend/src/components/notewise/app-state.jsx) (`AppStateProvider`, `ScopedAppStateProvider`)
+   - [frontend/src/components/notewise/documents-context.jsx](../frontend/src/components/notewise/documents-context.jsx) (`DocumentsProvider`)
+   - [frontend/src/App.jsx](../frontend/src/App.jsx) (provider nesting order)
+6. **Root Cause:**
+   - `AppStateProvider` persisted all workspace data (`courses`, `courseContents`, `documentSessions`, `activeDocumentId`, `quizzes`, `flashcardDecks`, `profile`) under a single global `localStorage` key (`studyhelp-workspace-v2`) with no `user.id` scoping, and sat outside `AuthProvider` so it did not reset or switch scope on logout/login.
+   - `DocumentsProvider` stored `documentsState` and `hasLoaded` without binding them to the active `user.id`, so logging in as User B in the same SPA session did not immediately discard User A's cached documents before the new `GET /api/documents` response returned.
+7. **Solution:**
+   - Moved `AuthProvider` outside `AppStateProvider` in [frontend/src/App.jsx](../frontend/src/App.jsx).
+   - Scoped `localStorage` in [frontend/src/components/notewise/app-state.jsx](../frontend/src/components/notewise/app-state.jsx) per authenticated `user.id` (`studyhelp-workspace-v2:<userId>`, or `:guest` when signed out), mounted `ScopedAppStateProvider` with `key={scopeId}` so React swaps user workspaces atomically, and removed any legacy shared `studyhelp-workspace-v2` entry.
+   - Updated `DocumentsProvider` in [frontend/src/components/notewise/documents-context.jsx](../frontend/src/components/notewise/documents-context.jsx) to bind cached `{ userId, docs, error }` to `user.id`, returning `[]` and `isLoading = true` immediately on user change until that user's `/api/documents` response arrives.
+   - Added a backend multi-user integration test in [backend/test/documents.test.js](../backend/test/documents.test.js) verifying that User B receives `0` of User A's docs from `GET /api/documents` and HTTP `404` on `GET`, `GET /file`, `PATCH`, and `DELETE` for User A's document IDs.
+8. **Files Changed:**
+   - [frontend/src/App.jsx](../frontend/src/App.jsx)
+   - [frontend/src/components/notewise/app-state.jsx](../frontend/src/components/notewise/app-state.jsx)
+   - [frontend/src/components/notewise/documents-context.jsx](../frontend/src/components/notewise/documents-context.jsx)
+   - [backend/test/documents.test.js](../backend/test/documents.test.js)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\backend test`: `132` of `132` tests passed (`0` failed), including the new `multi-user isolation` test using mocked DB/Storage.
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors, `0` warnings) and `npm --prefix studyHelp\frontend run build` (`vite build` succeeded in `15.22s`).
+   - Live two-account browser switching check against running backend/Supabase: **Verification pending**.
+10. **Learning:**
+    - Backend SQL `WHERE user_id = $1` protects database rows across PCs and browsers, but frontend stores (`localStorage` and React context caches) must also be explicitly keyed by `user.id` and placed inside `AuthProvider` so shared browsers on the same PC never leak another account's UI state.
 
 ### UI Issues
 

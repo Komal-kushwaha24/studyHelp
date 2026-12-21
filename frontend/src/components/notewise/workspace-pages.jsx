@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import { useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -12,8 +11,10 @@ import {
 } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui'
 import { calculateLearningOverview } from '@/lib/analytics-engine'
+import { formatStudySessionDate } from '@/lib/study-sessions-api'
 import { useAppState } from './app-state'
 import { useDocuments } from './documents-context'
+import { useStudySessions } from './study-sessions-context'
 import { PageHeader } from './shared'
 
 const icons = {
@@ -23,7 +24,19 @@ const icons = {
 }
 
 export function CourseCard({ course }) {
+  if (!course) return null
   const Icon = icons[course.icon] || BookOpen
+  const sessionTitle = course.title || course.name || 'Untitled Session'
+  const docCount = Number.isFinite(course.document_count)
+    ? course.document_count
+    : Array.isArray(course.documents)
+      ? course.documents.length
+      : Number(course.documents ?? 0)
+  const updatedLabel = course.updated_at
+    ? `Updated ${formatStudySessionDate(course.updated_at)}`
+    : course.last || 'Recently updated'
+  const description = typeof course.description === 'string' ? course.description.trim() : ''
+
   return (
     <Link to={`/courses/${encodeURIComponent(course.id)}/original`} className="card course-card">
       <div className="between">
@@ -33,12 +46,24 @@ export function CourseCard({ course }) {
         <span className="pill">{course.category || 'Study Session'}</span>
       </div>
       <div>
-        <h3>{course.name}</h3>
-        <p style={{ marginTop: 5 }}>{course.description || 'Study session workspace.'}</p>
+        <h3>{sessionTitle}</h3>
+        {description && (
+          <p
+            style={{
+              marginTop: 6,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
+            {description}
+          </p>
+        )}
       </div>
       <div className="row muted small" style={{ flexWrap: 'wrap' }}>
-        <FileText size={14} /> {course.documents} item{course.documents === 1 ? '' : 's'}{' '}
-        <span>·</span> {course.last}
+        <FileText size={14} /> {docCount} PDF{docCount === 1 ? '' : 's'}{' '}
+        <span>·</span> {updatedLabel}
       </div>
       <div
         className="between small"
@@ -52,27 +77,32 @@ export function CourseCard({ course }) {
 
 /**
  * Dashboard / My Study Sessions.
- * In StudyHelp, a Course and a Study Session are the exact same entity (`courses`).
- * Uses existing app-state.jsx without inventing backend APIs or separate session models.
+ * Hydrated from PostgreSQL `/api/study-sessions` and `/api/documents` so each
+ * authenticated user sees their exact saved study sessions on any device or browser.
  */
 export function Dashboard() {
   const state = useAppState()
-  const { courses, hydrated, flashcardDecks } = state
+  const { flashcardDecks } = state
   const { documents: uploadedDocuments } = useDocuments()
+  const {
+    studySessions,
+    isLoading: sessionsLoading,
+    error: sessionsError,
+    refreshStudySessions,
+  } = useStudySessions()
   const overview = calculateLearningOverview(state)
-  const [loadError, setLoadError] = useState('')
 
-  if (!hydrated) {
+  if (sessionsLoading && studySessions.length === 0) {
     return <LoadingState label="Loading your study sessions..." rows={4} />
   }
 
-  if (loadError) {
+  if (sessionsError && studySessions.length === 0) {
     return (
       <ErrorState
         title="Unable to load study sessions"
-        description={loadError}
+        description={sessionsError}
         action={
-          <button type="button" className="button small-button" onClick={() => setLoadError('')}>
+          <button type="button" className="button small-button" onClick={refreshStudySessions}>
             Retry
           </button>
         }
@@ -92,7 +122,7 @@ export function Dashboard() {
         }
       />
 
-      {courses.length === 0 ? (
+      {studySessions.length === 0 ? (
         <EmptyState
           icon={<BookOpen size={24} />}
           title="No study sessions yet"
@@ -113,8 +143,8 @@ export function Dashboard() {
                   <BookOpen size={17} />
                 </span>
               </div>
-              <strong>{overview.totalCoursesCount}</strong>
-              <span className="tiny muted">Saved in workspace</span>
+              <strong>{studySessions.length}</strong>
+              <span className="tiny muted">Saved in account</span>
             </div>
             <div className="card stat-card">
               <div className="between">
@@ -159,8 +189,8 @@ export function Dashboard() {
               </Link>
             </div>
             <div className="grid grid-3">
-              {courses.map((course) => (
-                <CourseCard key={course.id} course={course} />
+              {studySessions.map((session) => (
+                <CourseCard key={session.id} course={session} />
               ))}
             </div>
           </div>

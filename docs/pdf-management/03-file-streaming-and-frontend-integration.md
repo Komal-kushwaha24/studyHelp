@@ -112,9 +112,16 @@ This milestone adds short-lived signed PDF retrieval and title updates to `/api/
 
 ---
 
-## Security & Validation Decisions
+## Security, Ownership & Multi-User Data Isolation
 
-- **Ownership enforcement:** Every query (`SELECT` for signed URL, `UPDATE` for rename, `DELETE`) filters by both `id = $1` and `user_id = req.user.id`. Unauthorized users guessing a UUID receive `404 Document not found.` instead of `403`, preventing ID enumeration.
+- **Backend ownership enforcement:** Every SQL query (`SELECT`, `SELECT` for signed URL, `UPDATE` for rename, `DELETE`) filters strictly by both `id = $1` and `user_id = req.user.id`, derived solely from the verified Bearer JWT. Storage keys are prefixed `${userId}/${documentId}/...` in the private `study-materials` bucket. Unauthorized users guessing another user's UUID receive `404 Document not found.` instead of `403`, preventing ID enumeration.
+- **Same-PC / Same-Browser Frontend Isolation:**
+  - `AuthProvider` wraps `AppStateProvider` in [`frontend/src/App.jsx`](../../frontend/src/App.jsx).
+  - [`app-state.jsx`](../../frontend/src/components/notewise/app-state.jsx) isolates `localStorage` under `studyhelp-workspace-v2:<userId>` (or `:guest` when signed out), keys `ScopedAppStateProvider` by `scopeId`, and removes any legacy un-scoped `studyhelp-workspace-v2` key so switching accounts on the same browser never shows another user's Study Sessions, AI Notes, or MissT Tutor chats.
+  - [`documents-context.jsx`](../../frontend/src/components/notewise/documents-context.jsx) binds cached documents `{ userId, docs }` to `user.id`, clearing visible docs immediately when switching users or signing out until the active user's `GET /api/documents` response arrives.
+- **Different-PC / Different-Browser Behavior:**
+  - Uploaded PDFs (`public.documents` + Supabase Storage) live in PostgreSQL/Supabase Storage scoped by `user_id`, so each user sees **only their own uploaded PDFs** from any PC or browser.
+  - Note: Local Study Session containers (`courses`), on-demand AI Notes UI previews, and placeholder MissT Tutor chats live in user-scoped `localStorage` until the planned PostgreSQL session/notes/tutor APIs are implemented.
 - **Read-only `req.query` in Express 5:** `getDocumentFile` reads `req.query?.download` directly instead of mutating `req.query` in middleware (`req.query` is a getter in Express 5).
 - **Private bucket isolation:** `storage_path` is never returned in JSON responses; only a 60-second signed URL is returned to the verified owner.
 
@@ -122,9 +129,9 @@ This milestone adds short-lived signed PDF retrieval and title updates to `/api/
 
 ## Testing Performed
 
-- **Backend test suite (`npm --prefix studyHelp\backend test`):** `131` of `131` tests passed (`0` failed) with mocked PostgreSQL and Supabase Storage clients, covering `GET /api/documents/:id/file` and `PATCH /api/documents/:id`.
-- **Frontend checks (`npm --prefix studyHelp\frontend run lint` & `npm --prefix studyHelp\frontend run build`):** `eslint .` exited `0` (zero errors, zero warnings) and `vite build` succeeded (`2723` modules transformed, built in `13.56s`).
-- **Live browser/Postman end-to-end verification:** Signed URL PDF rendering inside `PdfViewer` was observed in local browser testing; full regression testing of every session flow against live PostgreSQL/Supabase should be performed alongside PR review.
+- **Backend test suite (`npm --prefix studyHelp\backend test`):** `132` of `132` tests passed (`0` failed) with mocked PostgreSQL and Supabase Storage clients, covering `GET /api/documents/:id/file`, `PATCH /api/documents/:id`, and User A vs User B multi-user isolation across all document endpoints.
+- **Frontend checks (`npm --prefix studyHelp\frontend run lint` & `npm --prefix studyHelp\frontend run build`):** `eslint .` exited `0` (zero errors, zero warnings) and `vite build` succeeded (`2723` modules transformed, built in `15.22s`).
+- **Live browser/Postman end-to-end verification:** Signed URL PDF rendering inside `PdfViewer` was observed in local browser testing; live two-account switch verification in the browser is pending.
 
 ---
 

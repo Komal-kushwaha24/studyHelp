@@ -13,7 +13,7 @@ export function Modal({ title, description, size = 'md', children, footer, onClo
     function onKeyDown(e) {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose()
+        onClose?.()
       }
     }
 

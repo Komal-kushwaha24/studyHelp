@@ -3,6 +3,7 @@ import "./config/env.js";
 import express from "express";
 import authRoutes from "./routes/auth.routes.js";
 import documentRoutes from "./routes/document.routes.js";
+import studySessionRoutes from "./routes/studySession.routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -19,6 +20,7 @@ app.use(
 app.use(express.json());
 app.use("/api/auth", authRoutes);
 app.use("/api/documents", documentRoutes);
+app.use("/api/study-sessions", studySessionRoutes);
 // Centralized error handler must be mounted after all routes.
 app.use(errorHandler);
 
