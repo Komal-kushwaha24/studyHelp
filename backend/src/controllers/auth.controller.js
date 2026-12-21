@@ -1,5 +1,9 @@
 
 import { query, withTransaction } from "../config/database.js";
+import {
+  STUDY_MATERIALS_BUCKET,
+  getSupabaseClient,
+} from "../config/supabase.js";
 import { sendPasswordResetEmail } from "../utils/mailer.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import {
@@ -721,3 +725,196 @@ export function createResetPasswordController({
 }
 
 export const resetPassword = createResetPasswordController();
+
+const STORAGE_REMOVE_BATCH_SIZE = 100;
+
+/**
+ * Remove a user's PDF objects from Supabase Storage in bounded batches and
+ * prune each successfully deleted batch's metadata rows immediately so retries
+ * after a later batch failure never leave dangling references.
+ */
+async function removeUserStorageFilesInBatches({
+  docs,
+  userId,
+  storageBucket,
+  executeDeleteQuery,
+  batchSize,
+}) {
+  if (!Array.isArray(docs) || docs.length === 0) {
+    return;
+  }
+
+  const expectedPrefix = `${userId}/`;
+  for (const doc of docs) {
+    if (
+      typeof doc?.storage_path !== "string" ||
+      !doc.storage_path.startsWith(expectedPrefix)
+    ) {
+      throw new Error("Refused to delete storage path outside user prefix.");
+    }
+  }
+
+  for (let start = 0; start < docs.length; start += batchSize) {
+    const batch = docs.slice(start, start + batchSize);
+    const batchPaths = batch.map((item) => item.storage_path);
+    const batchIds = batch.map((item) => item.id);
+
+    const { error: removeError } = await storageBucket.remove(batchPaths);
+    if (removeError) {
+      const storageError = new Error(
+        `Failed to delete user files from storage${removeError.message ? `: ${removeError.message}` : "."}`,
+      );
+      storageError.statusCode = removeError.statusCode;
+      throw storageError;
+    }
+
+    await executeDeleteQuery(
+      `DELETE FROM documents
+       WHERE user_id = $1
+         AND id = ANY($2::uuid[])`,
+      [userId, batchIds],
+    );
+  }
+}
+
+/**
+ * Create the Express handler for DELETE /api/auth/account.
+ * Verifies the authenticated user's current password via bcrypt, removes all
+ * owned PDFs from Supabase Storage before deleting public.users inside a
+ * PostgreSQL transaction (letting ON DELETE CASCADE clean dependent records),
+ * and clears the HttpOnly refreshToken cookie.
+ */
+export function createDeleteAccountController({
+  executeQuery = query,
+  runInTransaction = withTransaction,
+  comparePassword = verifyPassword,
+  getStorageClient = getSupabaseClient,
+  getClearCookieOptions = getClearRefreshCookieOptions,
+  bucketName = STUDY_MATERIALS_BUCKET,
+  storageRemoveBatchSize = STORAGE_REMOVE_BATCH_SIZE,
+} = {}) {
+  return async function deleteAccount(req, res, next) {
+    try {
+      const userId = req.user?.id;
+      if (typeof userId !== "string" || userId.trim() === "") {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      const users = await executeQuery(
+        `SELECT id, password_hash
+         FROM users
+         WHERE id = $1`,
+        [userId],
+      );
+
+      const user = users[0];
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "Account not found.",
+        });
+      }
+
+      const isPasswordValid = await safeComparePassword(
+        comparePassword,
+        req.body.password,
+        user.password_hash,
+      );
+
+      if (!isPasswordValid) {
+        // Return 403 rather than 401 so authenticated clients distinguish wrong
+        // confirmation passwords from expired access JWTs.
+        return res.status(403).json({
+          success: false,
+          message: "Incorrect password.",
+        });
+      }
+
+      const userDocuments = await executeQuery(
+        `SELECT id, storage_path
+         FROM documents
+         WHERE user_id = $1
+         ORDER BY created_at ASC`,
+        [userId],
+      );
+
+      const getBucket = () => getStorageClient().storage.from(bucketName);
+
+      if (userDocuments.length > 0) {
+        await removeUserStorageFilesInBatches({
+          docs: userDocuments,
+          userId,
+          storageBucket: getBucket(),
+          executeDeleteQuery: executeQuery,
+          batchSize: storageRemoveBatchSize,
+        });
+      }
+
+      const outcome = await runInTransaction(async (txQuery) => {
+        const lockedUsers = await txQuery(
+          `SELECT id
+           FROM users
+           WHERE id = $1
+           FOR UPDATE`,
+          [userId],
+        );
+
+        if (lockedUsers.length === 0) {
+          return { deleted: false };
+        }
+
+        // Clean up any PDFs uploaded concurrently while earlier Storage batches ran.
+        const remainingDocs = await txQuery(
+          `SELECT id, storage_path
+           FROM documents
+           WHERE user_id = $1
+           FOR UPDATE`,
+          [userId],
+        );
+
+        if (remainingDocs.length > 0) {
+          await removeUserStorageFilesInBatches({
+            docs: remainingDocs,
+            userId,
+            storageBucket: getBucket(),
+            executeDeleteQuery: txQuery,
+            batchSize: storageRemoveBatchSize,
+          });
+        }
+
+        // Deleting the user row triggers ON DELETE CASCADE across sessions,
+        // refresh_tokens, password_reset_tokens, documents, study_sessions,
+        // and study_session_documents belonging to this user.
+        const deletedUsers = await txQuery(
+          `DELETE FROM users
+           WHERE id = $1
+           RETURNING id`,
+          [userId],
+        );
+
+        return { deleted: deletedUsers.length === 1 };
+      });
+
+      if (!outcome.deleted) {
+        return res.status(404).json({
+          success: false,
+          message: "Account not found.",
+        });
+      }
+
+      res.clearCookie(REFRESH_COOKIE_NAME, getClearCookieOptions());
+
+      return res.status(200).json({
+        success: true,
+        message: "Account deleted permanently.",
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export const deleteAccount = createDeleteAccountController();

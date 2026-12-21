@@ -31,11 +31,24 @@ function buildApiError(status, payload, fallbackMessage) {
       ? fieldErrors[0].message
       : null
 
+  let nonJsonFallback = fallbackMessage
+  if (!payload) {
+    if (status === 404) {
+      nonJsonFallback =
+        'API endpoint not found (HTTP 404). Restart the backend server so the latest routes are loaded.'
+    } else if (status >= 500) {
+      nonJsonFallback =
+        'Unable to reach the StudyHelp backend server. Make sure the backend server is running.'
+    } else if (status) {
+      nonJsonFallback = `${fallbackMessage} (HTTP ${status})`
+    }
+  }
+
   const message =
     firstFieldMessage ||
     (typeof payload?.message === 'string' && payload.message.trim() !== ''
       ? payload.message
-      : fallbackMessage)
+      : nonJsonFallback)
 
   return new ApiError(message, { status, errors: fieldErrors })
 }

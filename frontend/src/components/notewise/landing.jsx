@@ -1,6 +1,9 @@
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, BrainCircuit, ChartNoAxesCombined, Check, ChevronRight, Compass, FileText, Layers3, Menu, MessageCircle, Search, Sparkles, Target, X, Zap, } from 'lucide-react';
+import { ArrowRight, BookOpen, BrainCircuit, ChartNoAxesCombined, Check, ChevronDown, ChevronRight, Compass, FileText, Layers3, LayoutDashboard, LogOut, Menu, MessageCircle, Search, Sparkles, Target, UserRound, X, Zap, } from 'lucide-react';
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/dropdown';
+import { clearInMemoryWorkspaceCache } from './app-state';
+import { useAuth } from './auth-context';
 import { Brand } from './shared';
 import { HeroBook } from './hero-book';
 const workflowSteps = [
@@ -219,7 +222,23 @@ export function PreviewWindow() {
 }
 export function MarketingNav() {
     const { pathname: path } = useLocation();
+    const navigate = useNavigate();
+    const { status, user, logout } = useAuth();
     const [open, setOpen] = useState(false);
+
+    const isLoading = status === 'loading';
+    const isAuthenticated = status === 'authenticated';
+    const displayName = user?.name?.trim?.() || 'Account';
+    const initial = displayName[0]?.toUpperCase() || 'S';
+
+    async function handleLogout() {
+        const currentUserId = user?.id;
+        setOpen(false);
+        await logout();
+        clearInMemoryWorkspaceCache(currentUserId);
+        navigate('/', { replace: true });
+    }
+
     useEffect(() => {
         if (!open)
             return;
@@ -248,12 +267,43 @@ export function MarketingNav() {
         </nav>
         <div className="row">
           <div className="row marketing-desktop-actions">
-            <Link className="button ghost small-button" to="/login">
-              Log in
-            </Link>
-            <Link className="button small-button" to="/signup">
-              Get started <ArrowRight size={14}/>
-            </Link>
+            {isLoading ? (<span className="pill" role="status" aria-live="polite">
+                Checking session...
+              </span>) : isAuthenticated ? (<>
+                <Link className="button small-button" to="/dashboard">
+                  Go to Dashboard <ArrowRight size={14}/>
+                </Link>
+                <Dropdown direction="down" align="right" ariaLabel="Account menu" trigger={({ open: menuOpen, toggle }) => (<button type="button" className="button secondary small-button" aria-expanded={menuOpen} aria-haspopup="menu" onClick={toggle}>
+                      <span className="avatar" style={{ width: 22, height: 22, fontSize: 11 }}>
+                        {initial}
+                      </span>
+                      <span>{displayName}</span>
+                      <ChevronDown size={14}/>
+                    </button>)}>
+                  {(close) => (<>
+                      <DropdownItem href="/dashboard" icon={<LayoutDashboard size={14}/>} onClick={close}>
+                        Dashboard
+                      </DropdownItem>
+                      <DropdownItem href="/settings/profile" icon={<UserRound size={14}/>} onClick={close}>
+                        Profile Settings
+                      </DropdownItem>
+                      <DropdownSeparator />
+                      <DropdownItem icon={<LogOut size={14}/>} onClick={() => {
+                    close();
+                    handleLogout();
+                }}>
+                        Log out
+                      </DropdownItem>
+                    </>)}
+                </Dropdown>
+              </>) : (<>
+                <Link className="button ghost small-button" to="/login">
+                  Log in
+                </Link>
+                <Link className="button small-button" to="/signup">
+                  Get started <ArrowRight size={14}/>
+                </Link>
+              </>)}
           </div>
           <button type="button" className="icon-button mobile-only" aria-expanded={open} aria-label={open ? 'Close navigation menu' : 'Open navigation menu'} onClick={() => setOpen((prev) => !prev)}>
             {open ? <X size={18}/> : <Menu size={18}/>}
@@ -270,16 +320,32 @@ export function MarketingNav() {
           <Link to="/about" onClick={() => setOpen(false)}>
             About
           </Link>
-          <Link to="/login" onClick={() => setOpen(false)}>
-            Log in
-          </Link>
-          <Link to="/signup" onClick={() => setOpen(false)}>
-            Get started
-          </Link>
+          {isLoading ? (<span className="small muted" style={{ padding: '10px 8px' }} role="status" aria-live="polite">
+              Checking session...
+            </span>) : isAuthenticated ? (<>
+              <Link to="/dashboard" onClick={() => setOpen(false)}>
+                Go to Dashboard
+              </Link>
+              <Link to="/settings/profile" onClick={() => setOpen(false)}>
+                Profile Settings
+              </Link>
+              <button type="button" onClick={handleLogout}>
+                Log out
+              </button>
+            </>) : (<>
+              <Link to="/login" onClick={() => setOpen(false)}>
+                Log in
+              </Link>
+              <Link to="/signup" onClick={() => setOpen(false)}>
+                Get started
+              </Link>
+            </>)}
         </nav>)}
     </header>);
 }
 export function Footer() {
+    const { status } = useAuth();
+    const isAuthenticated = status === 'authenticated';
     return (<footer className="footer">
       <div className="marketing-inner between" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <div className="stack" style={{ gap: 10 }}>
@@ -290,13 +356,14 @@ export function Footer() {
           <Link to="/features">Features</Link>
           <Link to="/how-it-works">How it works</Link>
           <Link to="/about">About</Link>
-          <Link to="/login">Log in</Link>
+          {status === 'loading' ? null : isAuthenticated ? (<Link to="/dashboard">Dashboard</Link>) : (<Link to="/login">Log in</Link>)}
           <span>© 2026 StudyHelp</span>
         </div>
       </div>
     </footer>);
 }
 export function Landing() {
+    const { status } = useAuth();
     return (<div className="landing-page">
       <MarketingNav />
       <main>
@@ -317,9 +384,13 @@ export function Landing() {
               flashcards, and spot weaker topics clearly.
             </p>
             <div className="hero-actions">
-              <Link to="/signup" className="button">
-                Get started <ArrowRight size={16}/>
-              </Link>
+              {status === 'loading' ? (<span className="button" style={{ opacity: 0.78, cursor: 'default' }} role="status" aria-live="polite">
+                  Checking session...
+                </span>) : status === 'authenticated' ? (<Link to="/dashboard" className="button">
+                  Go to Dashboard <ArrowRight size={16}/>
+                </Link>) : (<Link to="/signup" className="button">
+                  Get started <ArrowRight size={16}/>
+                </Link>)}
               <a href="#features" className="button secondary">
                 Explore how it works <ChevronRight size={16}/>
               </a>

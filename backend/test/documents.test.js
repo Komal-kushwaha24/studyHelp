@@ -726,3 +726,98 @@ test("PATCH /api/documents/:id returns 404 when document does not exist or belon
     },
   );
 });
+
+test("multi-user isolation ensures User B cannot list, view, sign, rename, or delete User A's PDFs", async () => {
+  const USER_B_ID = "99999999-9999-4999-8999-999999999999";
+  const rows = [
+    {
+      id: DOC_ID,
+      user_id: USER_ID,
+      title: "User A Private PDF",
+      original_filename: "user_a.pdf",
+      storage_path: `${USER_ID}/${DOC_ID}/user_a.pdf`,
+      file_size: 1024,
+      mime_type: "application/pdf",
+      status: "uploaded",
+      error_message: null,
+      created_at: "2026-12-20T10:00:00Z",
+      updated_at: "2026-12-20T10:00:00Z",
+    },
+  ];
+  const signedPaths = [];
+  const removedPaths = [];
+
+  const filterByUser = (sql, params) => {
+    if (sql.includes("WHERE user_id = $1")) {
+      return rows.filter((r) => r.user_id === params[0]);
+    }
+    if (sql.includes("WHERE id = $1") && sql.includes("user_id = $2")) {
+      return rows.filter((r) => r.id === params[0] && r.user_id === params[1]);
+    }
+    if (sql.includes("SET title = $1")) {
+      return rows.filter((r) => r.id === params[1] && r.user_id === params[2]);
+    }
+    return [];
+  };
+
+  await withDocumentApp(
+    {
+      executeQuery: async (sql, params) => filterByUser(sql, params),
+      runInTransaction: async (cb) => cb(async (sql, params) => filterByUser(sql, params)),
+      storageBucket: {
+        async createSignedUrl(path) {
+          signedPaths.push(path);
+          return { data: { signedUrl: "https://example.com/signed" }, error: null };
+        },
+        async remove(paths) {
+          removedPaths.push(...paths);
+          return { error: null };
+        },
+      },
+    },
+    async (baseUrl) => {
+      const userAList = await (
+        await fetch(`${baseUrl}/api/documents`, {
+          headers: { Authorization: makeAuthHeader(USER_ID) },
+        })
+      ).json();
+      assert.equal(userAList.documents.length, 1);
+
+      const userBListRes = await fetch(`${baseUrl}/api/documents`, {
+        headers: { Authorization: makeAuthHeader(USER_B_ID) },
+      });
+      const userBList = await userBListRes.json();
+      assert.equal(userBListRes.status, 200);
+      assert.equal(userBList.documents.length, 0);
+
+      const userBGet = await fetch(`${baseUrl}/api/documents/${DOC_ID}`, {
+        headers: { Authorization: makeAuthHeader(USER_B_ID) },
+      });
+      assert.equal(userBGet.status, 404);
+
+      const userBFile = await fetch(`${baseUrl}/api/documents/${DOC_ID}/file`, {
+        headers: { Authorization: makeAuthHeader(USER_B_ID) },
+      });
+      assert.equal(userBFile.status, 404);
+
+      const userBPatch = await fetch(`${baseUrl}/api/documents/${DOC_ID}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: makeAuthHeader(USER_B_ID),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "Hijacked" }),
+      });
+      assert.equal(userBPatch.status, 404);
+
+      const userBDelete = await fetch(`${baseUrl}/api/documents/${DOC_ID}`, {
+        method: "DELETE",
+        headers: { Authorization: makeAuthHeader(USER_B_ID) },
+      });
+      assert.equal(userBDelete.status, 404);
+
+      assert.equal(signedPaths.length, 0);
+      assert.equal(removedPaths.length, 0);
+    },
+  );
+});

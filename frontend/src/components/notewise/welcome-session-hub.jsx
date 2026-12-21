@@ -5,15 +5,22 @@ import {
   ArrowLeft,
   ArrowRight,
   FileText,
+  Library,
   Trash2,
   Type,
   Upload,
 } from 'lucide-react'
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/defaults'
-import { formatDocumentSize, toSessionDocumentEntry } from '@/lib/documents-api'
+import { formatDocumentSize } from '@/lib/documents-api'
+import {
+  normalizeSessionDescription,
+  STUDY_SESSION_DESCRIPTION_MAX_LENGTH,
+  STUDY_SESSION_TITLE_MAX_LENGTH,
+} from '@/lib/study-sessions-api'
 import { useAppState } from './app-state'
 import { useAuth } from './auth-context'
 import { useDocuments } from './documents-context'
+import { useStudySessions } from './study-sessions-context'
 
 /**
  * Validate a selected PDF file in the UI before uploading to the backend.
@@ -42,32 +49,40 @@ export function validatePdfSelectionUi(file, existingKeys = new Set()) {
 }
 
 /**
- * Guided Create New Study Session flow (Course === Study Session).
+ * Guided Create New Study Session flow.
  *
- * Strictly FRONTEND ONLY:
- * - Approved inputs ONLY: `Upload PDF` (metadata UI state only) & `Paste Text` (with char count).
- * - Zero YouTube, website import, audio recording, or browser extension options.
- * - Zero Supabase Storage, upload API, PDF extraction, or AI calls.
- * - Uses existing `createCourse` & `addDocument` state actions so the user can complete the
- *   full navigable journey into the 5-tab Study Workspace without fake processing.
+ * Persists study sessions (including optional nullable `description` and
+ * selected PDF IDs) to PostgreSQL via `/api/study-sessions`, while allowing
+ * users to upload new PDFs, attach existing PDFs from their Library, or paste
+ * local study notes.
  */
 export function CreateStudySessionFlow() {
   const navigate = useNavigate()
-  const { createCourse, addDocument } = useAppState()
+  const { addDocument } = useAppState()
   const { status } = useAuth()
-  const { uploadPdf } = useDocuments()
+  const { documents: libraryDocs, uploadPdf } = useDocuments()
+  const { createStudySession } = useStudySessions()
   const isAuthenticated = status === 'authenticated'
   const fileInputRef = useRef(null)
+  const localItemIdRef = useRef(1)
 
   const [sessionTitle, setSessionTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [mode, setMode] = useState('pdf') // 'pdf' | 'text'
+  const [mode, setMode] = useState('pdf') // 'pdf' | 'library' | 'text'
   const [selectedMaterials, setSelectedMaterials] = useState([])
+  const [selectedLibraryIds, setSelectedLibraryIds] = useState([])
   const [textTitle, setTextTitle] = useState('')
   const [pastedText, setPastedText] = useState('')
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+
+  function toggleLibraryDoc(docId) {
+    setError('')
+    setSelectedLibraryIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId],
+    )
+  }
 
   function handleSelectPdfFiles(fileList) {
     setError('')
@@ -85,8 +100,9 @@ export function CreateStudySessionFlow() {
         continue
       }
       existingKeys.add(check.key)
+      const seq = localItemIdRef.current++
       nextItems.push({
-        id: `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `pdf-${seq}`,
         key: check.key,
         sourceType: 'pdf',
         name: file.name,
@@ -110,11 +126,12 @@ export function CreateStudySessionFlow() {
       setError('Enter some study text before adding it to the session.')
       return
     }
+    const seq = localItemIdRef.current++
     const label = textTitle.trim() || `Pasted text (${selectedMaterials.length + 1})`
     setSelectedMaterials((prev) => [
       ...prev,
       {
-        id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `text-${seq}`,
         key: `text::${label.toLowerCase()}::${trimmed.length}`,
         sourceType: 'text',
         name: label,
@@ -149,21 +166,23 @@ export function CreateStudySessionFlow() {
 
     setSubmitting(true)
     try {
-      const uploadedDocs = []
+      const uploadedIds = []
       for (const item of pdfItems) {
         const uploaded = await uploadPdf({ file: item.rawFile })
-        if (uploaded) {
-          uploadedDocs.push(uploaded)
+        if (uploaded?.id) {
+          uploadedIds.push(uploaded.id)
         }
       }
 
-      const createdSession = createCourse({
-        name: title,
-        description: description.trim() || 'Study session workspace.',
+      const documentIds = Array.from(new Set([...uploadedIds, ...selectedLibraryIds]))
+      const createdSession = await createStudySession({
+        title,
+        description: normalizeSessionDescription(description),
+        documentIds,
       })
 
-      for (const doc of uploadedDocs) {
-        addDocument(createdSession.id, toSessionDocumentEntry(doc))
+      if (!createdSession?.id) {
+        throw new Error('Study session could not be created.')
       }
 
       for (const item of textItems) {
@@ -182,7 +201,7 @@ export function CreateStudySessionFlow() {
 
       navigate(`/courses/${encodeURIComponent(createdSession.id)}/original`)
     } catch (err) {
-      setError(err?.message || 'Failed to upload PDF. Please try again.')
+      setError(err?.message || 'Failed to create study session. Please try again.')
     } finally {
       setSubmitting(false)
     }
@@ -199,8 +218,8 @@ export function CreateStudySessionFlow() {
         <span className="pill">Create New Study Session</span>
         <h1>Start a new study session</h1>
         <p className="muted">
-          Name your session, choose a PDF (selection only) or paste study text, then enter your
-          workspace.
+          Name your session, upload a PDF, attach an existing document from your library, or paste
+          study text, then enter your workspace.
         </p>
       </div>
 
@@ -212,7 +231,7 @@ export function CreateStudySessionFlow() {
             <input
               className="field"
               placeholder="e.g. Computer Networks"
-              maxLength={120}
+              maxLength={STUDY_SESSION_TITLE_MAX_LENGTH}
               value={sessionTitle}
               onChange={(e) => {
                 setSessionTitle(e.target.value)
@@ -226,14 +245,14 @@ export function CreateStudySessionFlow() {
             <input
               className="field"
               placeholder="Short topic summary or exam goal"
-              maxLength={240}
+              maxLength={STUDY_SESSION_DESCRIPTION_MAX_LENGTH}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </label>
         </div>
 
-        {/* Step 2: Material Choice (ONLY Upload PDF + Paste Text) */}
+        {/* Step 2: Material Choice (Upload PDF, From Library, Paste Text) */}
         <div className="stack" style={{ gap: 12 }}>
           <span className="small" style={{ fontWeight: 700 }}>
             Add study material (optional)
@@ -254,6 +273,25 @@ export function CreateStudySessionFlow() {
               <span className="tiny muted">Max 20 MB per file</span>
             </button>
 
+            {isAuthenticated && libraryDocs.length > 0 && (
+              <button
+                type="button"
+                className={`option-tile ${mode === 'library' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('library')
+                  setError('')
+                }}
+              >
+                <span className="option-tile-icon">
+                  <Library size={22} />
+                </span>
+                <strong>From Library</strong>
+                <span className="tiny muted">
+                  Attach uploaded PDF{libraryDocs.length === 1 ? '' : 's'} ({libraryDocs.length})
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               className={`option-tile ${mode === 'text' ? 'active' : ''}`}
@@ -270,7 +308,7 @@ export function CreateStudySessionFlow() {
             </button>
           </div>
 
-          {mode === 'pdf' ? (
+          {mode === 'pdf' && (
             <div
               className={`import-dropzone ${dragging ? 'dragging' : ''}`}
               onDragOver={(e) => {
@@ -310,7 +348,43 @@ export function CreateStudySessionFlow() {
                 }}
               />
             </div>
-          ) : (
+          )}
+
+          {mode === 'library' && isAuthenticated && (
+            <div className="stack" style={{ gap: 8, maxHeight: 220, overflowY: 'auto' }}>
+              {libraryDocs.map((doc) => {
+                const picked = selectedLibraryIds.includes(doc.id)
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    className={`staged-row between ${picked ? 'active' : ''}`}
+                    style={
+                      picked
+                        ? { borderColor: 'var(--primary)', background: 'var(--lavender)' }
+                        : undefined
+                    }
+                    onClick={() => toggleLibraryDoc(doc.id)}
+                  >
+                    <div className="row" style={{ minWidth: 0, gap: 8 }}>
+                      <FileText size={15} style={{ color: 'var(--primary)' }} />
+                      <div style={{ minWidth: 0, textAlign: 'left' }}>
+                        <strong className="small truncate" style={{ display: 'block' }}>
+                          {doc.title}
+                        </strong>
+                        <span className="tiny muted">
+                          {doc.original_filename} · {formatDocumentSize(doc.file_size)}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="pill">{picked ? 'Selected' : 'Attach'}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {mode === 'text' && (
             <div className="stack" style={{ gap: 10 }}>
               <label className="label">
                 Text title (optional)
@@ -353,9 +427,41 @@ export function CreateStudySessionFlow() {
         )}
 
         {/* Step 3: Review selected materials */}
-        {selectedMaterials.length > 0 && (
+        {(selectedMaterials.length > 0 || selectedLibraryIds.length > 0) && (
           <div className="stack" style={{ gap: 8 }}>
-            <strong className="small">Selected material ({selectedMaterials.length})</strong>
+            <strong className="small">
+              Selected material ({selectedMaterials.length + selectedLibraryIds.length})
+            </strong>
+            {selectedLibraryIds.map((docId) => {
+              const libDoc = libraryDocs.find((d) => d.id === docId)
+              if (!libDoc) return null
+              return (
+                <div key={`lib-${docId}`} className="staged-row between">
+                  <div className="row" style={{ minWidth: 0, gap: 10 }}>
+                    <FileText size={16} style={{ color: 'var(--primary)' }} />
+                    <div style={{ minWidth: 0 }}>
+                      <strong className="small truncate" style={{ display: 'block' }}>
+                        {libDoc.title}
+                      </strong>
+                      <span className="tiny muted">
+                        PDF · {formatDocumentSize(libDoc.file_size)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="pill">From library</span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Remove ${libDoc.title}`}
+                      onClick={() => toggleLibraryDoc(docId)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
             {selectedMaterials.map((item) => (
               <div key={item.id} className="staged-row stack" style={{ gap: 6 }}>
                 <div className="between">
@@ -410,7 +516,9 @@ export function CreateStudySessionFlow() {
           )}
           <button type="submit" className="button" disabled={submitting}>
             {submitting
-              ? 'Uploading PDF(s)...'
+              ? selectedMaterials.some((item) => item.sourceType === 'pdf')
+                ? 'Uploading PDF(s)...'
+                : 'Creating session...'
               : isAuthenticated
                 ? 'Continue to Study Workspace'
                 : 'Sign up to continue'}{' '}

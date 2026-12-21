@@ -182,7 +182,35 @@ _No issues recorded yet._
 
 ### State Management
 
-_No issues recorded yet._
+#### FE-STATE-001: Multi-user data leaked on shared browser via global `localStorage` key and un-keyed `DocumentsProvider` state
+
+1. **Issue ID:** `FE-STATE-001`
+2. **Feature:** Multi-User Data Isolation (Authentication, Documents Library, Study Sessions, AI Notes, MissT Tutor UI)
+3. **Problem:** When User A logged out and User B logged in on the same PC/browser, User B could see User A's Study Sessions (`Recents`, `Dashboard`), attached document links, saved `AI Notes` / `MissT Tutor` session chats, and cached `DocumentsProvider` list during user switches instead of strict per-user isolation.
+4. **Error Message:** Cross-account workspace state leak across sequential logins in the same browser (`localStorage` key `studyhelp-workspace-v2` shared across accounts, plus stale `DocumentsProvider` state when transitioning between `userA` and `userB`).
+5. **Location:**
+   - [frontend/src/components/notewise/app-state.jsx](../frontend/src/components/notewise/app-state.jsx) (`AppStateProvider`, `ScopedAppStateProvider`)
+   - [frontend/src/components/notewise/documents-context.jsx](../frontend/src/components/notewise/documents-context.jsx) (`DocumentsProvider`)
+   - [frontend/src/App.jsx](../frontend/src/App.jsx) (provider nesting order)
+6. **Root Cause:**
+   - `AppStateProvider` persisted all workspace data (`courses`, `courseContents`, `documentSessions`, `activeDocumentId`, `quizzes`, `flashcardDecks`, `profile`) under a single global `localStorage` key (`studyhelp-workspace-v2`) with no `user.id` scoping, and sat outside `AuthProvider` so it did not reset or switch scope on logout/login.
+   - `DocumentsProvider` stored `documentsState` and `hasLoaded` without binding them to the active `user.id`, so logging in as User B in the same SPA session did not immediately discard User A's cached documents before the new `GET /api/documents` response returned.
+7. **Solution:**
+   - Moved `AuthProvider` outside `AppStateProvider` in [frontend/src/App.jsx](../frontend/src/App.jsx).
+   - Scoped `localStorage` in [frontend/src/components/notewise/app-state.jsx](../frontend/src/components/notewise/app-state.jsx) per authenticated `user.id` (`studyhelp-workspace-v2:<userId>`, or `:guest` when signed out), mounted `ScopedAppStateProvider` with `key={scopeId}` so React swaps user workspaces atomically, and removed any legacy shared `studyhelp-workspace-v2` entry.
+   - Updated `DocumentsProvider` in [frontend/src/components/notewise/documents-context.jsx](../frontend/src/components/notewise/documents-context.jsx) to bind cached `{ userId, docs, error }` to `user.id`, returning `[]` and `isLoading = true` immediately on user change until that user's `/api/documents` response arrives.
+   - Added a backend multi-user integration test in [backend/test/documents.test.js](../backend/test/documents.test.js) verifying that User B receives `0` of User A's docs from `GET /api/documents` and HTTP `404` on `GET`, `GET /file`, `PATCH`, and `DELETE` for User A's document IDs.
+8. **Files Changed:**
+   - [frontend/src/App.jsx](../frontend/src/App.jsx)
+   - [frontend/src/components/notewise/app-state.jsx](../frontend/src/components/notewise/app-state.jsx)
+   - [frontend/src/components/notewise/documents-context.jsx](../frontend/src/components/notewise/documents-context.jsx)
+   - [backend/test/documents.test.js](../backend/test/documents.test.js)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\backend test`: `132` of `132` tests passed (`0` failed), including the new `multi-user isolation` test using mocked DB/Storage.
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors, `0` warnings) and `npm --prefix studyHelp\frontend run build` (`vite build` succeeded in `15.22s`).
+   - Live two-account browser switching check against running backend/Supabase: **Verification pending**.
+10. **Learning:**
+    - Backend SQL `WHERE user_id = $1` protects database rows across PCs and browsers, but frontend stores (`localStorage` and React context caches) must also be explicitly keyed by `user.id` and placed inside `AuthProvider` so shared browsers on the same PC never leak another account's UI state.
 
 ### UI Issues
 
@@ -206,6 +234,28 @@ _No issues recorded yet._
    - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors, `0` warnings) and `npm --prefix studyHelp\frontend run build` (`vite build` succeeded in `13.56s`).
 10. **Learning:**
     - Never apply horizontal `translateX` shifts on `:hover` inside `overflow-y: auto` scroll containers unless `overflow-x: hidden` is explicitly set, as scrollbar appearance/disappearance causes hover flicker loops.
+
+#### UI-MODAL-001: Modal `useEffect` depending on `onClose` stole input focus on every keystroke
+
+1. **Issue ID:** `UI-MODAL-001`
+2. **Feature:** Delete Account Modal / Reusable `Modal` UI Component
+3. **Problem:** Users could not type their current password inside the Delete Account confirmation modal in Profile Settings; typing or clicking into the password input caused focus to jump away immediately.
+4. **Error Message:** Unexpected UI behaviour: password input loses focus on mount and on every character change when parent state updates re-create the `onClose` callback prop.
+5. **Location:**
+   - [frontend/src/components/ui/modal.jsx](../frontend/src/components/ui/modal.jsx) (`Modal`)
+   - [frontend/src/components/notewise/settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx) (`SettingsPage`)
+6. **Root Cause:** `Modal` included `onClose` in its focus-management `useEffect(..., [onClose])` dependency array and unconditionally called `dialogRef.current?.focus()`. Passing an inline `onClose` arrow function caused every parent state update (`setDeletePassword`) to run effect cleanup (`previouslyFocused.focus()`) and re-run `dialogRef.current?.focus()`, stealing focus away from `<input id="delete-account-password">`.
+7. **Solution:**
+   - Updated [frontend/src/components/ui/modal.jsx](../frontend/src/components/ui/modal.jsx) to store `onClose` in `onCloseRef`, run the focus/Escape-key `useEffect` only once on mount (`[]`), and focus `dialogRef.current` only when focus is not already inside the modal (`!dialogRef.current.contains(document.activeElement)`).
+   - Memoized `closeDeleteModal` with `useCallback` in [frontend/src/components/notewise/settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx).
+8. **Files Changed:**
+   - [frontend/src/components/ui/modal.jsx](../frontend/src/components/ui/modal.jsx)
+   - [frontend/src/components/notewise/settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors, `0` warnings), `npm --prefix studyHelp\frontend run build` (`vite build` succeeded, `2725` modules transformed), and `smoke.mjs` SSR render check (`19` components passed).
+   - Live browser typing test inside the modal: **Verification pending**.
+10. **Learning:**
+    - Reusable dialog/modal components must never put callback props like `onClose` into a focus-restoration `useEffect` dependency array; keep the latest callback in a `useRef` and focus the dialog container only when an autofocused child does not already own focus.
 
 ---
 

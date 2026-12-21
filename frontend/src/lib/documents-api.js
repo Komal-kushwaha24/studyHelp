@@ -30,6 +30,7 @@ export function formatDocumentSize(bytes) {
  * }} doc
  */
 export function toSessionDocumentEntry(doc) {
+  if (!doc || typeof doc !== 'object') return null
   return {
     id: doc.id,
     backendDocumentId: doc.id,

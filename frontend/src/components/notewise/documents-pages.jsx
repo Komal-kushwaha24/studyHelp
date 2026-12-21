@@ -23,6 +23,7 @@ import { getLocalIsoDate } from '@/lib/defaults'
 import { formatDocumentSize, toSessionDocumentEntry } from '@/lib/documents-api'
 import { useAppState } from './app-state'
 import { useDocuments } from './documents-context'
+import { useStudySessions } from './study-sessions-context'
 import { MissTAIPanel } from './misst-ai-panel'
 import { NotesTab } from './notes-tab'
 import { PdfViewer } from './pdf-viewer'
@@ -38,8 +39,9 @@ import { validatePdfSelectionUi } from './welcome-session-hub'
  * - Paste Text attaches local text notes when a Study Session is selected.
  */
 export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
-  const { courses, courseContents, addDocument } = useAppState()
+  const { courseContents, addDocument } = useAppState()
   const { documents: libraryDocs, uploadPdf } = useDocuments()
+  const { studySessions, attachDocumentToSession } = useStudySessions()
   const [targetCourseId, setTargetCourseId] = useState(() => courseId ?? '')
   const [mode, setMode] = useState('pdf')
   const [selected, setSelected] = useState([])
@@ -51,12 +53,20 @@ export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
   const [uploading, setUploading] = useState(false)
   const fileInputRef = useRef(null)
 
+  const targetSession = useMemo(
+    () => studySessions.find((s) => s.id === targetCourseId) || null,
+    [studySessions, targetCourseId],
+  )
   const existingDocs = useMemo(
+    () => targetSession?.documents ?? [],
+    [targetSession],
+  )
+  const localPastedDocs = useMemo(
     () => (targetCourseId ? courseContents[targetCourseId]?.documents ?? [] : []),
     [courseContents, targetCourseId],
   )
   const attachedBackendIds = useMemo(
-    () => new Set(existingDocs.map((d) => d.backendDocumentId || d.id)),
+    () => new Set(existingDocs.map((d) => d.id)),
     [existingDocs],
   )
   const availableLibraryDocs = useMemo(
@@ -102,7 +112,9 @@ export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
       setError('Enter text before adding.')
       return
     }
-    const title = textTitle.trim() || `Pasted text (${existingDocs.length + selected.length + 1})`
+    const title =
+      textTitle.trim() ||
+      `Pasted text (${existingDocs.length + localPastedDocs.length + selected.length + 1})`
     setSelected((prev) => [
       ...prev,
       {
@@ -153,17 +165,14 @@ export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
         if (uploaded) {
           lastUploaded = uploaded
           if (targetCourseId) {
-            addDocument(targetCourseId, toSessionDocumentEntry(uploaded))
+            await attachDocumentToSession(targetCourseId, uploaded.id)
           }
         }
       }
 
       if (targetCourseId) {
         for (const docId of selectedLibraryIds) {
-          const libDoc = libraryDocs.find((d) => d.id === docId)
-          if (libDoc) {
-            addDocument(targetCourseId, toSessionDocumentEntry(libDoc))
-          }
+          await attachDocumentToSession(targetCourseId, docId)
         }
 
         for (const item of textsToAdd) {
@@ -192,8 +201,7 @@ export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
     }
   }
 
-  const targetSessionLabel =
-    courseName || courses.find((c) => c.id === targetCourseId)?.name || ''
+  const targetSessionLabel = courseName || targetSession?.title || ''
 
   return (
     <Modal title="Add study material" onClose={uploading ? undefined : onClose} size="lg">
@@ -209,7 +217,7 @@ export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
           )}
         </p>
 
-        {!courseId && courses.length > 0 && (
+        {!courseId && studySessions.length > 0 && (
           <label className="label">
             Attach to study session (optional)
             <select
@@ -219,9 +227,9 @@ export function AddSourcesModal({ courseId, courseName, onClose, onUploaded }) {
               onChange={(e) => setTargetCourseId(e.target.value)}
             >
               <option value="">Documents library only (all sessions)</option>
-              {courses.map((course) => (
-                <option key={course.id} value={course.id}>
-                  {course.name}
+              {studySessions.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.title}
                 </option>
               ))}
             </select>
@@ -465,7 +473,12 @@ export function DocumentLibrary({ lockedCourseId }) {
     deleteUploadedDocument,
     getSignedFileUrl,
   } = useDocuments()
-  const { courses, courseContents, setActiveDocumentId } = useAppState()
+  const { setActiveDocumentId } = useAppState()
+  const {
+    studySessions,
+    refreshStudySessions,
+    removeDocumentFromLocalSessions,
+  } = useStudySessions()
 
   const [draftSearch, setDraftSearch] = useState(null)
   const search = draftSearch !== null ? draftSearch : urlQuery
@@ -478,9 +491,8 @@ export function DocumentLibrary({ lockedCourseId }) {
   const filteredDocuments = useMemo(() => {
     let base = documents
     if (lockedCourseId) {
-      const attachedIds = new Set(
-        (courseContents[lockedCourseId]?.documents ?? []).map((d) => d.backendDocumentId || d.id),
-      )
+      const targetSession = studySessions.find((s) => s.id === lockedCourseId)
+      const attachedIds = new Set((targetSession?.documents ?? []).map((d) => d.id))
       base = base.filter((doc) => attachedIds.has(doc.id))
     }
 
@@ -490,22 +502,21 @@ export function DocumentLibrary({ lockedCourseId }) {
       (doc) =>
         doc.title.toLowerCase().includes(q) || doc.original_filename.toLowerCase().includes(q),
     )
-  }, [courseContents, documents, lockedCourseId, search])
+  }, [documents, lockedCourseId, search, studySessions])
 
   // Map which Study Sessions reference each backend document so users see usage across sessions.
   const sessionNamesByDocId = useMemo(() => {
     const map = {}
-    for (const course of courses) {
-      for (const item of courseContents[course.id]?.documents ?? []) {
-        const key = item.backendDocumentId || item.id
-        if (!map[key]) map[key] = []
-        if (!map[key].includes(course.name)) {
-          map[key].push(course.name)
+    for (const session of studySessions) {
+      for (const item of session.documents ?? []) {
+        if (!map[item.id]) map[item.id] = []
+        if (!map[item.id].includes(session.title)) {
+          map[item.id].push(session.title)
         }
       }
     }
     return map
-  }, [courseContents, courses])
+  }, [studySessions])
 
   async function handleDownload(docId) {
     setActionError('')
@@ -527,6 +538,8 @@ export function DocumentLibrary({ lockedCourseId }) {
     setBusyId(doc.id)
     try {
       await deleteUploadedDocument(doc.id)
+      removeDocumentFromLocalSessions(doc.id)
+      refreshStudySessions()
     } catch (err) {
       setActionError(err?.message || 'Unable to delete document.')
     } finally {

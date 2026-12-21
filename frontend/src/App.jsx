@@ -14,6 +14,7 @@ import { AppStateProvider } from '@/components/notewise/app-state'
 import { AuthPage } from '@/components/notewise/auth'
 import { AuthProvider, GuestRoute, ProtectedRoute } from '@/components/notewise/auth-context'
 import { DocumentsProvider } from '@/components/notewise/documents-context'
+import { StudySessionsProvider } from '@/components/notewise/study-sessions-context'
 import {
   CourseNotesTab,
   CourseShell,
@@ -187,10 +188,11 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppErrorBoundary>
-        <AppStateProvider>
-          <AuthProvider>
+        <AuthProvider>
+          <AppStateProvider>
             <DocumentsProvider>
-              <RouteEffects />
+              <StudySessionsProvider>
+                <RouteEffects />
             <Routes>
               {/* Public Marketing */}
               <Route path="/" element={<PremiumLanding />} />
@@ -260,9 +262,10 @@ export default function App() {
 
               <Route path="*" element={<NotFoundView />} />
             </Routes>
+              </StudySessionsProvider>
             </DocumentsProvider>
-          </AuthProvider>
-        </AppStateProvider>
+          </AppStateProvider>
+        </AuthProvider>
       </AppErrorBoundary>
     </BrowserRouter>
   )

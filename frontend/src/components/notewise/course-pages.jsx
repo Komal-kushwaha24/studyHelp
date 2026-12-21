@@ -1,8 +1,23 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Eye, EyeOff, FileText, PanelRightOpen, Plus } from 'lucide-react'
-import { EmptyState, LoadingState } from '@/components/ui'
+import {
+  AlertCircle,
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  FileText,
+  PanelRightOpen,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react'
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui'
 import { toSessionDocumentEntry } from '@/lib/documents-api'
+import {
+  normalizeSessionDescription,
+  STUDY_SESSION_DESCRIPTION_MAX_LENGTH,
+  STUDY_SESSION_TITLE_MAX_LENGTH,
+} from '@/lib/study-sessions-api'
 import { useAppState } from './app-state'
 import { CourseWorkspaceProvider, useCourseWorkspace } from './course-workspace-context'
 import { useDocuments } from './documents-context'
@@ -10,7 +25,8 @@ import { AddSourcesModal, PdfStudySessionWorkspace } from './documents-pages'
 import { MissTAIPanel } from './misst-ai-panel'
 import { NotesTab } from './notes-tab'
 import { PdfViewer } from './pdf-viewer'
-import { CourseTabs, NotFoundCard } from './shared'
+import { CourseTabs, Modal, NotFoundCard } from './shared'
+import { useStudySessions } from './study-sessions-context'
 
 function getActiveSection(pathname, courseId) {
   const base = `/courses/${encodeURIComponent(courseId)}`
@@ -25,15 +41,23 @@ function getActiveSection(pathname, courseId) {
 }
 
 /**
- * Unified 5-tab split-pane Study Session (Course) Workspace.
- * Uses ONLY real courses & material items stored in existing `app-state.jsx`.
- * Zero hardcoded fake PDFs, zero fake AI content, zero fake citations.
+ * Unified 5-tab split-pane Study Session Workspace.
+ * Reads the persisted Study Session and its ordered PDFs from PostgreSQL
+ * (`/api/study-sessions`) while merging any locally attached pasted-text items.
  */
 export function CourseShell({ courseId, children }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { courses, courseContents, hydrated, focusedReading, setFocusedReading } = useAppState()
+  const { courseContents, focusedReading, setFocusedReading } = useAppState()
+  const {
+    studySessions,
+    isLoading: sessionsLoading,
+    error: sessionsError,
+    refreshStudySessions,
+    updateStudySession,
+    deleteStudySession,
+  } = useStudySessions()
 
   const decodedId = (() => {
     try {
@@ -44,19 +68,33 @@ export function CourseShell({ courseId, children }) {
   })()
 
   const course = useMemo(
-    () => courses.find((c) => c.id === decodedId),
-    [courses, decodedId],
+    () => studySessions.find((s) => s?.id === decodedId) || null,
+    [studySessions, decodedId],
   )
 
-  const docs = useMemo(
-    () => (course ? courseContents[course.id]?.documents ?? [] : []),
-    [course, courseContents],
-  )
+  const docs = useMemo(() => {
+    if (!course) return []
+    const backendDocs = Array.isArray(course.documents)
+      ? course.documents.filter(Boolean).map(toSessionDocumentEntry).filter(Boolean)
+      : []
+    const pastedDocs = (courseContents[course.id]?.documents ?? []).filter(
+      (item) => item && item.sourceType === 'text',
+    )
+    return [...backendDocs, ...pastedDocs]
+  }, [course, courseContents])
 
   const docParam = searchParams.get('doc')
   const [manualSelectedIds, setSelectedDocumentIds] = useState(null)
   const [pendingMissTPrompt, setPendingMissTPrompt] = useState(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editTitle, setEditTitle] = useState('')
+  const [editDescription, setEditDescription] = useState('')
+  const [editError, setEditError] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   const selectedDocumentIds = useMemo(() => {
     const base =
@@ -102,19 +140,76 @@ export function CourseShell({ courseId, children }) {
     [course, docs, selectedDocumentIds, jumpToSource, askMissT],
   )
 
-  if (!hydrated && !course) {
+  if (sessionsLoading && !course) {
     return <LoadingState label="Loading study session..." rows={4} />
+  }
+
+  if (sessionsError && !course) {
+    return (
+      <ErrorState
+        title="Unable to load study session"
+        description={sessionsError}
+        action={
+          <button type="button" className="button small-button" onClick={refreshStudySessions}>
+            Retry
+          </button>
+        }
+      />
+    )
   }
 
   if (!course) {
     return (
       <NotFoundCard
         title="Study session not found"
-        description="That study session (course) is not in your workspace yet."
+        description="That study session is not in your account yet."
         ctaHref="/dashboard"
         ctaLabel="Back to My Study Sessions"
       />
     )
+  }
+
+  function openEditModal() {
+    setEditTitle(course.title || '')
+    setEditDescription(course.description || '')
+    setEditError('')
+    setEditOpen(true)
+  }
+
+  async function handleSaveEdit(e) {
+    e.preventDefault()
+    if (savingEdit) return
+    const trimmedTitle = editTitle.trim()
+    if (!trimmedTitle) {
+      setEditError('Study session title cannot be empty.')
+      return
+    }
+    setSavingEdit(true)
+    setEditError('')
+    try {
+      await updateStudySession(course.id, {
+        title: trimmedTitle,
+        description: normalizeSessionDescription(editDescription),
+      })
+      setEditOpen(false)
+    } catch (err) {
+      setEditError(err?.message || 'Unable to update study session.')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (deleting) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await deleteStudySession(course.id)
+      navigate('/dashboard', { replace: true })
+    } catch (err) {
+      setDeleteError(err?.message || 'Unable to delete study session.')
+      setDeleting(false)
+    }
   }
 
   const activeTab = getActiveSection(pathname, course.id)
@@ -124,6 +219,7 @@ export function CourseShell({ courseId, children }) {
       ? docs.find((d) => d.id === selectedDocumentIds[0])
       : docs[0]) || null
   const activeSessionKey = activeDoc ? activeDoc.backendDocumentId || activeDoc.id : course.id
+  const subtitle = typeof course.description === 'string' ? course.description.trim() : ''
 
   return (
     <CourseWorkspaceProvider value={contextValue}>
@@ -133,14 +229,21 @@ export function CourseShell({ courseId, children }) {
         </Link>
 
         <div className="course-ws-header">
-          <div className="row" style={{ gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
-            <h1 style={{ fontSize: 24 }}>{course.name}</h1>
-            <span className="pill">
-              {docs.length} item{docs.length === 1 ? '' : 's'}
-            </span>
+          <div style={{ minWidth: 0 }}>
+            <div className="row" style={{ gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
+              <h1 style={{ fontSize: 24 }}>{course.title}</h1>
+              <span className="pill">
+                {docs.length} item{docs.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            {subtitle && (
+              <p className="small muted" style={{ marginTop: 4, maxWidth: 720 }}>
+                {subtitle}
+              </p>
+            )}
           </div>
 
-          <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="focused-toggle"
@@ -149,6 +252,25 @@ export function CourseShell({ courseId, children }) {
             >
               {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
               <span>{focusedReading ? 'Show MissT AI' : 'Hide MissT AI'}</span>
+            </button>
+            <button
+              type="button"
+              className="button secondary small-button"
+              onClick={openEditModal}
+              aria-label="Edit study session"
+            >
+              <Pencil size={14} /> Edit
+            </button>
+            <button
+              type="button"
+              className="button secondary small-button"
+              onClick={() => {
+                setDeleteError('')
+                setDeleteOpen(true)
+              }}
+              aria-label="Delete study session"
+            >
+              <Trash2 size={14} />
             </button>
             <button
               type="button"
@@ -209,7 +331,7 @@ export function CourseShell({ courseId, children }) {
             <MissTAIPanel
               key={activeSessionKey}
               sessionKey={activeSessionKey}
-              courseName={course.name}
+              courseName={course.title}
               activeDocName={activeDoc?.name || ''}
               selectedCount={selectedDocumentIds.length}
               totalCount={docs.length}
@@ -234,9 +356,97 @@ export function CourseShell({ courseId, children }) {
       {importOpen && (
         <AddSourcesModal
           courseId={course.id}
-          courseName={course.name}
+          courseName={course.title}
           onClose={() => setImportOpen(false)}
         />
+      )}
+
+      {editOpen && (
+        <Modal
+          title="Edit study session"
+          onClose={savingEdit ? undefined : () => setEditOpen(false)}
+        >
+          <form className="stack" style={{ gap: 14 }} onSubmit={handleSaveEdit}>
+            <label className="label">
+              Study-session title
+              <input
+                className="field"
+                value={editTitle}
+                maxLength={STUDY_SESSION_TITLE_MAX_LENGTH}
+                onChange={(e) => setEditTitle(e.target.value)}
+                required
+              />
+            </label>
+            <label className="label">
+              Description (optional)
+              <input
+                className="field"
+                placeholder="Short topic summary or exam goal"
+                value={editDescription}
+                maxLength={STUDY_SESSION_DESCRIPTION_MAX_LENGTH}
+                onChange={(e) => setEditDescription(e.target.value)}
+              />
+              <span className="field-hint">Leave blank to hide the subtitle.</span>
+            </label>
+            {editError && (
+              <div className="inline-alert inline-alert--error" role="alert">
+                <AlertCircle size={15} />
+                <span>{editError}</span>
+              </div>
+            )}
+            <div className="between">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={savingEdit}
+                onClick={() => setEditOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="button" disabled={savingEdit}>
+                {savingEdit ? 'Saving...' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {deleteOpen && (
+        <Modal
+          title="Delete study session"
+          onClose={deleting ? undefined : () => setDeleteOpen(false)}
+        >
+          <div className="stack" style={{ gap: 14 }}>
+            <p className="small muted">
+              Delete <strong>{course.title}</strong>? Your uploaded PDFs will stay safe inside your
+              Documents library.
+            </p>
+            {deleteError && (
+              <div className="inline-alert inline-alert--error" role="alert">
+                <AlertCircle size={15} />
+                <span>{deleteError}</span>
+              </div>
+            )}
+            <div className="between">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={deleting}
+                onClick={() => setDeleteOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+              >
+                {deleting ? 'Deleting...' : 'Delete session'}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </CourseWorkspaceProvider>
   )
@@ -324,7 +534,7 @@ export function CourseNotesTab() {
       : docs[0]) || null
   const sessionKey = activeDoc ? activeDoc.backendDocumentId || activeDoc.id : course.id
 
-  return <NotesTab key={sessionKey} sessionKey={sessionKey} docName={activeDoc?.name || course.name} />
+  return <NotesTab key={sessionKey} sessionKey={sessionKey} docName={activeDoc?.name || course.title} />
 }
 
 export function StandaloneMissTAIPage() {

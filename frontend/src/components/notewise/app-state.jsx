@@ -1,7 +1,38 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, } from 'react';
 import { createEmptyCourseContent, createEmptyDocumentSession, defaultPreferences, defaultProfile, emptyWorkspaceState, getLocalIsoDate, } from '@/lib/defaults';
-const STORAGE_KEY = 'studyhelp-workspace-v2';
+import { useAuth } from './auth-context';
+const STORAGE_KEY_PREFIX = 'studyhelp-workspace-v2';
+const LEGACY_STORAGE_KEY = 'studyhelp-workspace-v2';
 const AppStateContext = createContext(null);
+function getStorageKey(scopeId) {
+    return `${STORAGE_KEY_PREFIX}:${scopeId || 'guest'}`;
+}
+/**
+ * Remove a deleted user's locally persisted workspace cache so no notes,
+ * study-session caches, or tutor messages remain in the browser.
+ */
+export function clearWorkspaceStorageForUser(scopeId) {
+    if (!scopeId)
+        return;
+    scopeCache.delete(scopeId);
+    if (typeof window === 'undefined')
+        return;
+    try {
+        window.localStorage.removeItem(getStorageKey(scopeId));
+    }
+    catch {
+        // Ignore storage access errors
+    }
+}
+/**
+ * Evict only the in-memory workspace cache entry on sign-out so the previous
+ * user's cached state cannot remain in memory after logout.
+ */
+export function clearInMemoryWorkspaceCache(scopeId) {
+    if (!scopeId)
+        return;
+    scopeCache.delete(scopeId);
+}
 function mergeSavedState(raw) {
     if (!raw || typeof raw !== 'object')
         return emptyWorkspaceState;
@@ -78,10 +109,29 @@ function mergeSavedState(raw) {
             : 14,
     };
 }
-let clientInitialized = false;
-let clientState = emptyWorkspaceState;
-const listeners = new Set();
+const scopeCache = new Map();
+const scopeListeners = new Map();
+let legacyCleared = false;
 let themeTransitionTimer;
+function getListenersForScope(scopeId) {
+    let listeners = scopeListeners.get(scopeId);
+    if (!listeners) {
+        listeners = new Set();
+        scopeListeners.set(scopeId, listeners);
+    }
+    return listeners;
+}
+function clearLegacySharedStorageOnce() {
+    if (legacyCleared || typeof window === 'undefined')
+        return;
+    legacyCleared = true;
+    try {
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    catch {
+        // Ignore storage access errors
+    }
+}
 function triggerSmoothThemeTransition() {
     if (typeof window === 'undefined')
         return;
@@ -97,57 +147,62 @@ function triggerSmoothThemeTransition() {
         themeTransitionTimer = undefined;
     }, 360);
 }
-function getSnapshot() {
+function getSnapshotForScope(scopeId) {
     if (typeof window === 'undefined')
         return emptyWorkspaceState;
-    if (!clientInitialized) {
-        clientInitialized = true;
+    clearLegacySharedStorageOnce();
+    if (!scopeCache.has(scopeId)) {
+        let loaded = emptyWorkspaceState;
         try {
-            const saved = window.localStorage.getItem(STORAGE_KEY);
+            const saved = window.localStorage.getItem(getStorageKey(scopeId));
             if (saved) {
-                clientState = mergeSavedState(JSON.parse(saved));
+                loaded = mergeSavedState(JSON.parse(saved));
             }
         }
         catch {
-            clientState = emptyWorkspaceState;
+            loaded = emptyWorkspaceState;
         }
+        scopeCache.set(scopeId, loaded);
     }
-    return clientState;
+    return scopeCache.get(scopeId);
 }
 function getServerSnapshot() {
     return emptyWorkspaceState;
 }
-function writeStore(updater) {
-    const prev = getSnapshot();
+function writeStoreForScope(scopeId, updater) {
+    const prev = getSnapshotForScope(scopeId);
     const next = updater(prev);
     if (next === prev)
         return;
-    clientState = next;
+    scopeCache.set(scopeId, next);
     try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        window.localStorage.setItem(getStorageKey(scopeId), JSON.stringify(next));
     }
     catch {
         // Ignore storage quota / privacy mode failures
     }
-    for (const listener of listeners) {
+    for (const listener of getListenersForScope(scopeId)) {
         listener();
     }
 }
-function subscribe(listener) {
+function subscribeToScope(scopeId, listener) {
+    const listeners = getListenersForScope(scopeId);
     listeners.add(listener);
     if (typeof window === 'undefined') {
         return () => {
             listeners.delete(listener);
         };
     }
+    const targetKey = getStorageKey(scopeId);
     function onStorage(event) {
-        if (event.key !== STORAGE_KEY)
+        if (event.key !== targetKey)
             return;
         try {
-            clientState = event.newValue ? mergeSavedState(JSON.parse(event.newValue)) : emptyWorkspaceState;
+            const parsed = event.newValue ? mergeSavedState(JSON.parse(event.newValue)) : emptyWorkspaceState;
+            scopeCache.set(scopeId, parsed);
         }
         catch {
-            clientState = emptyWorkspaceState;
+            scopeCache.set(scopeId, emptyWorkspaceState);
         }
         listener();
     }
@@ -174,13 +229,14 @@ function makeUniqueSlug(name, existingIds) {
     }
     return slug;
 }
-export function AppStateProvider({ children }) {
+function ScopedAppStateProvider({ scopeId, children }) {
+    const subscribe = useCallback((listener) => subscribeToScope(scopeId, listener), [scopeId]);
+    const getSnapshot = useCallback(() => getSnapshotForScope(scopeId), [scopeId]);
+    const writeStore = useCallback((updater) => writeStoreForScope(scopeId, updater), [scopeId]);
     const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
     const hydrated = useSyncExternalStore(subscribeHydrated, () => true, () => false);
     const [searchSyncSeq, setSearchSyncSeq] = useState(0);
-    const bumpSearchSync = useCallback(() => {
-        setSearchSyncSeq((prev) => prev + 1);
-    }, []);
+    const bumpSearchSync = useCallback(() => setSearchSyncSeq((prev) => prev + 1), []);
     useEffect(() => {
         document.documentElement.dataset.theme = state.theme;
         document.documentElement.classList.toggle('dark', state.theme === 'dark');
@@ -214,7 +270,7 @@ export function AppStateProvider({ children }) {
             },
         }));
         return newCourse;
-    }, []);
+    }, [getSnapshot, writeStore]);
     const addDocument = useCallback((courseId, doc) => {
         const docId = doc.id ?? `${courseId}-doc-${Date.now()}`;
         writeStore((prev) => {
@@ -243,17 +299,17 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const setFocusedReading = useCallback((nextVal) => {
         writeStore((prev) => ({
             ...prev,
             focusedReading: typeof nextVal === 'function' ? nextVal(prev.focusedReading) : Boolean(nextVal),
         }));
-    }, []);
+    }, [writeStore]);
     const setNotesFontSize = useCallback((size) => {
         const clamped = Math.min(20, Math.max(12, Number(size) || 14));
         writeStore((prev) => ({ ...prev, notesFontSize: clamped }));
-    }, []);
+    }, [writeStore]);
     const renameDocument = useCallback((courseId, docId, newName) => {
         const trimmed = newName.trim();
         if (!trimmed)
@@ -273,7 +329,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const syncBackendDocumentTitle = useCallback((backendDocId, newTitle) => {
         const trimmed = typeof newTitle === 'string' ? newTitle.trim() : '';
         if (!trimmed || !backendDocId)
@@ -290,7 +346,7 @@ export function AppStateProvider({ children }) {
             }
             return { ...prev, courseContents: nextContents };
         });
-    }, []);
+    }, [writeStore]);
     const removeBackendDocumentLinks = useCallback((backendDocId) => {
         if (!backendDocId)
             return;
@@ -317,7 +373,7 @@ export function AppStateProvider({ children }) {
                 activeDocumentId: prev.activeDocumentId === backendDocId ? '' : prev.activeDocumentId,
             };
         });
-    }, []);
+    }, [writeStore]);
     const markDocumentOpened = useCallback((courseId, docId) => {
         writeStore((prev) => {
             const content = prev.courseContents[courseId];
@@ -337,7 +393,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const removeDocument = useCallback((courseId, docId) => {
         writeStore((prev) => {
             const content = prev.courseContents[courseId];
@@ -371,7 +427,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const markLessonComplete = useCallback((courseId, lessonIndex) => {
         writeStore((prev) => {
             const content = prev.courseContents[courseId];
@@ -394,7 +450,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const createQuiz = useCallback((input) => {
         const nextQuiz = {
             ...input,
@@ -406,7 +462,7 @@ export function AppStateProvider({ children }) {
             quizzes: [nextQuiz, ...prev.quizzes],
         }));
         return nextQuiz;
-    }, []);
+    }, [writeStore]);
     const submitQuizAttempt = useCallback((input) => {
         const total = input.questions.length;
         let correctCount = 0;
@@ -446,7 +502,7 @@ export function AppStateProvider({ children }) {
             quizAttempts: [nextAttempt, ...prev.quizAttempts],
         }));
         return nextAttempt;
-    }, []);
+    }, [getSnapshot, writeStore]);
     const createFlashcardDeck = useCallback((input) => {
         const ts = Date.now();
         const nextDeck = {
@@ -459,7 +515,7 @@ export function AppStateProvider({ children }) {
             flashcardDecks: [nextDeck, ...prev.flashcardDecks],
         }));
         return nextDeck;
-    }, []);
+    }, [writeStore]);
     const updateFlashcardDeck = useCallback((deckId, patch) => {
         writeStore((prev) => ({
             ...prev,
@@ -473,14 +529,14 @@ export function AppStateProvider({ children }) {
                 }
                 : deck),
         }));
-    }, []);
+    }, [writeStore]);
     const deleteFlashcardDeck = useCallback((deckId) => {
         writeStore((prev) => ({
             ...prev,
             flashcardDecks: prev.flashcardDecks.filter((deck) => deck.id !== deckId),
             flashcardSessions: prev.flashcardSessions.filter((session) => session.deckId !== deckId),
         }));
-    }, []);
+    }, [writeStore]);
     const addFlashcardCard = useCallback((deckId, card) => {
         const q = card.q.trim();
         const a = card.a.trim();
@@ -507,7 +563,7 @@ export function AppStateProvider({ children }) {
                 };
             }),
         }));
-    }, []);
+    }, [writeStore]);
     const updateFlashcardCard = useCallback((deckId, cardId, patch) => {
         writeStore((prev) => ({
             ...prev,
@@ -530,7 +586,7 @@ export function AppStateProvider({ children }) {
                 }
                 : deck),
         }));
-    }, []);
+    }, [writeStore]);
     const deleteFlashcardCard = useCallback((deckId, cardId) => {
         writeStore((prev) => ({
             ...prev,
@@ -538,7 +594,7 @@ export function AppStateProvider({ children }) {
                 ? { ...deck, cards: deck.cards.filter((card) => card.id !== cardId) }
                 : deck),
         }));
-    }, []);
+    }, [writeStore]);
     const rateFlashcardCard = useCallback((deckId, cardId, rating) => {
         let updatedCard;
         const todayLabel = getLocalIsoDate();
@@ -566,7 +622,7 @@ export function AppStateProvider({ children }) {
             }),
         }));
         return updatedCard;
-    }, []);
+    }, [writeStore]);
     const recordFlashcardSession = useCallback((summary) => {
         const todayLabel = getLocalIsoDate();
         const nextSession = {
@@ -580,7 +636,7 @@ export function AppStateProvider({ children }) {
             flashcardSessions: [nextSession, ...prev.flashcardSessions],
         }));
         return nextSession;
-    }, []);
+    }, [writeStore]);
     const selectTutorConversation = useCallback((scopeCourseId, conversationId) => {
         writeStore((prev) => {
             if (scopeCourseId === 'general') {
@@ -603,7 +659,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const createTutorConversation = useCallback((scopeCourseId, options) => {
         const newId = `${scopeCourseId}-conv-${Date.now()}`;
         writeStore((prev) => {
@@ -651,7 +707,7 @@ export function AppStateProvider({ children }) {
             };
         });
         return newId;
-    }, []);
+    }, [writeStore]);
     const renameTutorConversation = useCallback((scopeCourseId, conversationId, newTitle) => {
         const trimmed = newTitle.trim();
         if (!trimmed)
@@ -677,7 +733,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const deleteTutorConversation = useCallback((scopeCourseId, conversationId) => {
         writeStore((prev) => {
             if (scopeCourseId === 'general') {
@@ -708,7 +764,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const setTutorConversationContext = useCallback((scopeCourseId, conversationId, documentId) => {
         writeStore((prev) => {
             if (scopeCourseId === 'general')
@@ -732,7 +788,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const appendTutorMessage = useCallback((scopeCourseId, conversationId, message) => {
         const msgId = `${conversationId}-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const fullMessage = { ...message, id: msgId };
@@ -773,7 +829,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const appendDocumentSessionMessage = useCallback((sessionKey, message) => {
         if (!sessionKey || !message)
             return;
@@ -792,7 +848,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const clearDocumentSessionMessages = useCallback((sessionKey) => {
         if (!sessionKey)
             return;
@@ -809,7 +865,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const setDocumentSessionTab = useCallback((sessionKey, tab) => {
         if (!sessionKey)
             return;
@@ -830,7 +886,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const setDocumentSessionNotesStatus = useCallback((sessionKey, nextStatus) => {
         if (!sessionKey)
             return;
@@ -849,7 +905,7 @@ export function AppStateProvider({ children }) {
                 },
             };
         });
-    }, []);
+    }, [writeStore]);
     const setActiveDocumentId = useCallback((docId) => {
         const nextId = typeof docId === 'string' ? docId : '';
         writeStore((prev) => {
@@ -857,7 +913,7 @@ export function AppStateProvider({ children }) {
                 return prev;
             return { ...prev, activeDocumentId: nextId };
         });
-    }, []);
+    }, [writeStore]);
     const updateProfile = useCallback((input) => {
         writeStore((prev) => ({
             ...prev,
@@ -867,7 +923,7 @@ export function AppStateProvider({ children }) {
                 email: input.email.trim(),
             },
         }));
-    }, []);
+    }, [writeStore]);
     const updatePreferences = useCallback((input) => {
         writeStore((prev) => ({
             ...prev,
@@ -879,18 +935,18 @@ export function AppStateProvider({ children }) {
                     : prev.preferences.notifications,
             },
         }));
-    }, []);
+    }, [writeStore]);
     const setTheme = useCallback((theme) => {
         triggerSmoothThemeTransition();
         writeStore((prev) => ({ ...prev, theme }));
-    }, []);
+    }, [writeStore]);
     const toggleTheme = useCallback(() => {
         triggerSmoothThemeTransition();
         writeStore((prev) => ({
             ...prev,
             theme: prev.theme === 'dark' ? 'light' : 'dark',
         }));
-    }, []);
+    }, [writeStore]);
     const value = useMemo(() => ({
         ...state,
         hydrated,
@@ -975,6 +1031,20 @@ export function AppStateProvider({ children }) {
         toggleTheme,
     ]);
     return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+}
+/**
+ * Scope workspace persistence by authenticated user ID (`user.id`) so multiple
+ * users sharing one PC or browser never see another user's sessions, notes,
+ * or MissT Tutor chat history.
+ */
+export function AppStateProvider({ children }) {
+    const { user, status } = useAuth();
+    const scopeId = status === 'authenticated' && user?.id ? user.id : 'guest';
+    return (
+        <ScopedAppStateProvider key={scopeId} scopeId={scopeId}>
+            {children}
+        </ScopedAppStateProvider>
+    );
 }
 export function useAppState() {
     const ctx = useContext(AppStateContext);

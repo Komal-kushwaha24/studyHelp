@@ -17,8 +17,9 @@ this repository.
 | JWT access tokens | Implemented (15-min `HS256` signing and verification in `tokens.js`) |
 | Refresh tokens and rotation endpoints | Implemented (`POST /api/auth/refresh`) |
 | Session management | Login creation, refresh updates/revocation, `POST /api/auth/logout`, and reset global revocation implemented; session listing NOT IMPLEMENTED |
-| Authentication middleware | Implemented (`authenticate` middleware protecting `GET /api/auth/me`) |
+| Authentication middleware | Implemented (`authenticate` middleware protecting `GET /api/auth/me` and `DELETE /api/auth/account`) |
 | Password reset | Implemented (`POST /api/auth/forgot-password` and `POST /api/auth/reset-password`; migration execution pending) |
+| Account deletion | Implemented (`DELETE /api/auth/account` with password confirmation, batched Storage cleanup, and cascade delete) |
 
 ## Documentation map
 
@@ -48,7 +49,9 @@ this repository.
     Vite `/api` proxy, single-flight refresh, and future Vercel + Render steps.
 14. [Password Reset](14-password-reset.md) - forgot/reset password flow,
     15-minute single-use tokens, nodemailer, rate limiting, and session revocation.
-15. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
+15. [Delete Account](15-delete-account.md) - permanent account deletion (`DELETE /api/auth/account`),
+    password confirmation, batched Storage cleanup, cascade delete, and frontend state cleanup.
+16. [Authentication Troubleshooting](troubleshooting.md) - pointer to the
     central troubleshooting log.
 
 ## Architecture overview

@@ -19,102 +19,143 @@ import { useAuth } from './auth-context'
 const DocumentsContext = createContext(null)
 
 /**
- * Global authenticated documents store shared across the sidebar, /documents
- * library, and all study sessions. Automatically loads from GET /api/documents
- * when logged in and clears when signed out.
+ * Global authenticated documents store shared across /documents, Study Sessions,
+ * and DocumentReader. Strictly binds cached documents to the active `user.id`
+ * so switching accounts in the same browser never leaks another user's PDFs.
  */
 export function DocumentsProvider({ children }) {
-  const { status, authFetch } = useAuth()
+  const { user, status, authFetch } = useAuth()
   const { syncBackendDocumentTitle, removeBackendDocumentLinks } = useAppState()
-  const [documentsState, setDocumentsState] = useState([])
-  const [hasLoaded, setHasLoaded] = useState(false)
+  const [docState, setDocState] = useState({
+    userId: null,
+    docs: [],
+    error: '',
+  })
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [error, setError] = useState('')
+
+  const currentUserId = status === 'authenticated' && user?.id ? user.id : null
 
   const refreshDocuments = useCallback(async () => {
-    if (status !== 'authenticated') {
+    if (!currentUserId) {
       return []
     }
 
     setIsRefreshing(true)
-    setError('')
     try {
       const nextDocs = await listDocumentsApi(authFetch)
-      setDocumentsState(nextDocs)
-      setHasLoaded(true)
+      setDocState({ userId: currentUserId, docs: nextDocs, error: '' })
       return nextDocs
     } catch (err) {
-      setError(err?.message || 'Unable to load uploaded documents.')
-      setHasLoaded(true)
+      setDocState((prev) => ({
+        userId: currentUserId,
+        docs: prev.userId === currentUserId ? prev.docs : [],
+        error: err?.message || 'Unable to load uploaded documents.',
+      }))
       return []
     } finally {
       setIsRefreshing(false)
     }
-  }, [authFetch, status])
+  }, [authFetch, currentUserId])
 
   useEffect(() => {
-    if (status !== 'authenticated') {
+    if (!currentUserId) {
       return undefined
     }
 
     let active = true
+    const targetUserId = currentUserId
 
     listDocumentsApi(authFetch)
       .then((nextDocs) => {
         if (!active) return
-        setDocumentsState(nextDocs)
-        setError('')
-        setHasLoaded(true)
+        setDocState({ userId: targetUserId, docs: nextDocs, error: '' })
       })
       .catch((err) => {
         if (!active) return
-        setError(err?.message || 'Unable to load uploaded documents.')
-        setHasLoaded(true)
+        setDocState((prev) => ({
+          userId: targetUserId,
+          docs: prev.userId === targetUserId ? prev.docs : [],
+          error: err?.message || 'Unable to load uploaded documents.',
+        }))
       })
 
     return () => {
       active = false
     }
-  }, [authFetch, status])
+  }, [authFetch, currentUserId])
 
+  // Only expose documents whose owner matches the currently signed-in user ID.
+  const isForCurrentUser = Boolean(currentUserId) && docState.userId === currentUserId
   const documents = useMemo(
-    () => (status === 'authenticated' ? documentsState : []),
-    [documentsState, status],
+    () => (isForCurrentUser ? docState.docs : []),
+    [docState.docs, isForCurrentUser],
   )
-  const isLoading = status === 'authenticated' && (!hasLoaded || isRefreshing)
+  const isLoading = Boolean(currentUserId) && (!isForCurrentUser || isRefreshing)
+  const error = isForCurrentUser ? docState.error : ''
 
   const uploadPdf = useCallback(
     async ({ file, title }) => {
+      if (!currentUserId) {
+        throw new Error('Authentication required.')
+      }
+      const targetUserId = currentUserId
       const created = await uploadDocumentApi(authFetch, { file, title })
       if (created) {
-        // Prepend newest document while avoiding duplicates if already refreshed.
-        setDocumentsState((prev) => [created, ...prev.filter((d) => d.id !== created.id)])
-        setHasLoaded(true)
+        setDocState((prev) => {
+          const baseDocs = prev.userId === targetUserId ? prev.docs : []
+          return {
+            userId: targetUserId,
+            docs: [created, ...baseDocs.filter((d) => d.id !== created.id)],
+            error: '',
+          }
+        })
       }
       return created
     },
-    [authFetch],
+    [authFetch, currentUserId],
   )
 
   const renameUploadedDocument = useCallback(
     async (documentId, title) => {
+      if (!currentUserId) {
+        throw new Error('Authentication required.')
+      }
+      const targetUserId = currentUserId
       const updated = await renameDocumentApi(authFetch, documentId, title)
       if (updated) {
-        setDocumentsState((prev) => prev.map((d) => (d.id === documentId ? updated : d)))
+        setDocState((prev) => {
+          const baseDocs = prev.userId === targetUserId ? prev.docs : []
+          return {
+            userId: targetUserId,
+            docs: baseDocs.map((d) => (d.id === documentId ? updated : d)),
+            error: '',
+          }
+        })
         syncBackendDocumentTitle(documentId, updated.title)
       }
       return updated
     },
-    [authFetch, syncBackendDocumentTitle],
+    [authFetch, currentUserId, syncBackendDocumentTitle],
   )
 
   const deleteUploadedDocument = useCallback(
     async (documentId) => {
+      if (!currentUserId) {
+        throw new Error('Authentication required.')
+      }
+      const targetUserId = currentUserId
       await deleteDocumentApi(authFetch, documentId)
-      setDocumentsState((prev) => prev.filter((d) => d.id !== documentId))
+      setDocState((prev) => {
+        const baseDocs = prev.userId === targetUserId ? prev.docs : []
+        return {
+          userId: targetUserId,
+          docs: baseDocs.filter((d) => d.id !== documentId),
+          error: '',
+        }
+      })
       removeBackendDocumentLinks(documentId)
     },
-    [authFetch, removeBackendDocumentLinks],
+    [authFetch, currentUserId, removeBackendDocumentLinks],
   )
 
   const getSignedFileUrl = useCallback(
@@ -126,7 +167,7 @@ export function DocumentsProvider({ children }) {
     () => ({
       documents,
       isLoading,
-      error: status === 'authenticated' ? error : '',
+      error,
       refreshDocuments,
       uploadPdf,
       renameUploadedDocument,
@@ -141,7 +182,6 @@ export function DocumentsProvider({ children }) {
       isLoading,
       refreshDocuments,
       renameUploadedDocument,
-      status,
       uploadPdf,
     ],
   )

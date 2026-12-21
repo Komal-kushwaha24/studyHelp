@@ -35,9 +35,10 @@ import {
   Tabs,
   buttonVariants,
 } from '@/components/ui'
-import { useAppState } from './app-state'
+import { clearInMemoryWorkspaceCache, useAppState } from './app-state'
 import { useAuth } from './auth-context'
 import { useDocuments } from './documents-context'
+import { useStudySessions } from './study-sessions-context'
 
 export function Brand() {
   return (
@@ -114,9 +115,9 @@ export function CourseTabs({ id, active }) {
   return <Tabs items={items} activeId={active} ariaLabel="Study workspace tabs" />
 }
 
-export function Modal({ title, children, onClose, size }) {
+export function Modal({ title, description, footer, children, onClose, size }) {
   return (
-    <UIModal title={title} onClose={onClose} size={size}>
+    <UIModal title={title} description={description} footer={footer} onClose={onClose} size={size}>
       {children}
     </UIModal>
   )
@@ -191,8 +192,6 @@ export function Workspace({ children }) {
   const { pathname: path } = useLocation()
   const navigate = useNavigate()
   const {
-    courses,
-    courseContents,
     documentSessions,
     setActiveDocumentId,
     quizzes,
@@ -203,6 +202,7 @@ export function Workspace({ children }) {
   } = useAppState()
   const { user, status, logout } = useAuth()
   const { documents: uploadedDocuments } = useDocuments()
+  const { studySessions } = useStudySessions()
   const isAuthenticated = status === 'authenticated'
   const [open, setOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -217,9 +217,18 @@ export function Workspace({ children }) {
   const isQuizzesPath = path === '/quizzes' || path.startsWith('/quizzes/')
   const isFlashcardsPath = path === '/flashcards' || path.startsWith('/flashcards/')
 
+  const safeStudySessions = useMemo(
+    () => (Array.isArray(studySessions) ? studySessions.filter(Boolean) : []),
+    [studySessions],
+  )
+  const safeUploadedDocuments = useMemo(
+    () => (Array.isArray(uploadedDocuments) ? uploadedDocuments.filter(Boolean) : []),
+    [uploadedDocuments],
+  )
+
   const courseMatch = path.match(/^\/courses\/([^/]+)/)
   const matchedCourseId = courseMatch?.[1] ? decodeURIComponent(courseMatch[1]) : undefined
-  const activeCourseId = courses.some((c) => c.id === matchedCourseId)
+  const activeCourseId = safeStudySessions.some((s) => s.id === matchedCourseId)
     ? matchedCourseId
     : undefined
 
@@ -278,14 +287,17 @@ export function Workspace({ children }) {
       { label: 'Settings', meta: 'Profile & theme', href: '/settings' },
       { label: 'Help & Support', meta: 'About', href: '/about' },
     ]
-    const sessionItems = courses.map((course) => ({
-      label: course.name,
-      meta: `${course.documents} item${course.documents === 1 ? '' : 's'} · Study Session`,
-      href: `/courses/${encodeURIComponent(course.id)}/original`,
-    }))
-    const docItems = uploadedDocuments.map((doc) => ({
-      label: doc.title,
-      meta: `${doc.original_filename} · Uploaded PDF`,
+    const sessionItems = safeStudySessions.map((session) => {
+      const count = Number(session.document_count ?? session.documents?.length ?? 0)
+      return {
+        label: session.title || 'Untitled Session',
+        meta: `${count} PDF${count === 1 ? '' : 's'} · Study Session`,
+        href: `/courses/${encodeURIComponent(session.id)}/original`,
+      }
+    })
+    const docItems = safeUploadedDocuments.map((doc) => ({
+      label: doc.title || doc.original_filename || 'Untitled PDF',
+      meta: `${doc.original_filename || 'PDF'} · Uploaded PDF`,
       href: `/documents/${encodeURIComponent(doc.id)}`,
     }))
     const quizItems = (quizzes ?? []).map((quiz) => ({
@@ -306,7 +318,7 @@ export function Workspace({ children }) {
         String(item.label ?? '').toLowerCase().includes(q) ||
         String(item.meta ?? '').toLowerCase().includes(q),
     )
-  }, [courses, uploadedDocuments, quizzes, flashcardDecks, paletteQuery])
+  }, [safeStudySessions, safeUploadedDocuments, quizzes, flashcardDecks, paletteQuery])
 
   const displayName = user?.name?.trim?.() || profile?.name?.trim?.() || 'Student'
   const displaySubtitle = user?.email || profile?.plan || ''
@@ -347,9 +359,11 @@ export function Workspace({ children }) {
                   label: 'Sign out',
                   icon: <LogOut size={14} />,
                   onClick: async () => {
+                    const currentUserId = user?.id
                     setOpen(false)
                     await logout()
-                    navigate('/login', { replace: true })
+                    clearInMemoryWorkspaceCache(currentUserId)
+                    navigate('/', { replace: true })
                   },
                   separatorBefore: true,
                 },
@@ -414,46 +428,53 @@ export function Workspace({ children }) {
             <div className="nav-label" style={{ margin: 0 }}>
               Recents
             </div>
-            {courses.length > 0 && (
+            {safeStudySessions.length > 0 && (
               <Link
                 to="/dashboard"
                 className="tiny muted"
                 style={{ fontWeight: 600 }}
                 onClick={() => setOpen(false)}
               >
-                All ({courses.length})
+                All ({safeStudySessions.length})
               </Link>
             )}
           </div>
           <div style={{ marginTop: 6, maxHeight: 220, overflowY: 'auto', overflowX: 'hidden' }}>
-            {courses.length > 0 ? (
-              courses.map((course) => {
-                const sessionDocs = courseContents?.[course.id]?.documents ?? []
+            {safeStudySessions.length > 0 ? (
+              safeStudySessions.map((sessionItem) => {
+                const sessionDocs = Array.isArray(sessionItem.documents)
+                  ? sessionItem.documents.filter(Boolean)
+                  : []
                 const primaryDoc = sessionDocs[0]
-                const sessionKey = primaryDoc
-                  ? primaryDoc.backendDocumentId || primaryDoc.id
-                  : course.id
-                const session = documentSessions?.[sessionKey]
-                const msgCount = Array.isArray(session?.messages) ? session.messages.length : 0
-                const hasNotes = session?.notesStatus === 'generated'
+                const sessionTitle = sessionItem.title || 'Untitled Session'
+                const sessionKey = primaryDoc ? primaryDoc.id : sessionItem.id
+                const docActivity = documentSessions?.[sessionKey]
+                const msgCount = Array.isArray(docActivity?.messages)
+                  ? docActivity.messages.length
+                  : 0
+                const hasNotes = docActivity?.notesStatus === 'generated'
                 const activityCount = msgCount + (hasNotes ? 1 : 0)
 
                 return (
                   <Link
-                    key={course.id}
-                    to={`/courses/${encodeURIComponent(course.id)}/original`}
-                    className={`side-link between ${activeCourseId === course.id ? 'active' : ''}`}
+                    key={sessionItem.id}
+                    to={`/courses/${encodeURIComponent(sessionItem.id)}/original`}
+                    className={`side-link between ${activeCourseId === sessionItem.id ? 'active' : ''}`}
                     onClick={() => {
                       if (primaryDoc) {
-                        setActiveDocumentId?.(primaryDoc.backendDocumentId || primaryDoc.id)
+                        setActiveDocumentId?.(primaryDoc.id)
                       }
                       setOpen(false)
                     }}
-                    title={course.name}
+                    title={
+                      sessionItem.description
+                        ? `${sessionTitle} — ${sessionItem.description}`
+                        : sessionTitle
+                    }
                   >
                     <span className="row" style={{ minWidth: 0, flex: 1, gap: 8 }}>
                       <FileText size={14} style={{ flexShrink: 0 }} />
-                      <span className="truncate">{course.name}</span>
+                      <span className="truncate">{sessionTitle}</span>
                     </span>
                     {activityCount > 0 && (
                       <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
@@ -569,9 +590,9 @@ export function Workspace({ children }) {
             />
             <div className="palette-list">
               {paletteItems.length > 0 ? (
-                paletteItems.map((item) => (
+                paletteItems.map((item, idx) => (
                   <button
-                    key={item.href}
+                    key={`${item.href}-${idx}`}
                     type="button"
                     className="side-link between"
                     onClick={() => {
