@@ -127,6 +127,19 @@ export function AuthProvider({ children }) {
     return data?.user ?? null
   }, [authFetch])
 
+  const deleteAccount = useCallback(
+    async ({ password }) => {
+      const data = await authFetch('/api/auth/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+      clearAuthState()
+      return data
+    },
+    [authFetch, clearAuthState],
+  )
+
   const value = useMemo(
     () => ({
       accessToken,
@@ -137,6 +150,7 @@ export function AuthProvider({ children }) {
       login,
       register,
       logout,
+      deleteAccount,
       clearSession: clearAuthState,
       authFetch,
       refreshProfile,
@@ -145,6 +159,7 @@ export function AuthProvider({ children }) {
       accessToken,
       authFetch,
       clearAuthState,
+      deleteAccount,
       login,
       logout,
       refreshProfile,

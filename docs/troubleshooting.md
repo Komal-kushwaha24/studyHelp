@@ -235,6 +235,28 @@ _No issues recorded yet._
 10. **Learning:**
     - Never apply horizontal `translateX` shifts on `:hover` inside `overflow-y: auto` scroll containers unless `overflow-x: hidden` is explicitly set, as scrollbar appearance/disappearance causes hover flicker loops.
 
+#### UI-MODAL-001: Modal `useEffect` depending on `onClose` stole input focus on every keystroke
+
+1. **Issue ID:** `UI-MODAL-001`
+2. **Feature:** Delete Account Modal / Reusable `Modal` UI Component
+3. **Problem:** Users could not type their current password inside the Delete Account confirmation modal in Profile Settings; typing or clicking into the password input caused focus to jump away immediately.
+4. **Error Message:** Unexpected UI behaviour: password input loses focus on mount and on every character change when parent state updates re-create the `onClose` callback prop.
+5. **Location:**
+   - [frontend/src/components/ui/modal.jsx](../frontend/src/components/ui/modal.jsx) (`Modal`)
+   - [frontend/src/components/notewise/settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx) (`SettingsPage`)
+6. **Root Cause:** `Modal` included `onClose` in its focus-management `useEffect(..., [onClose])` dependency array and unconditionally called `dialogRef.current?.focus()`. Passing an inline `onClose` arrow function caused every parent state update (`setDeletePassword`) to run effect cleanup (`previouslyFocused.focus()`) and re-run `dialogRef.current?.focus()`, stealing focus away from `<input id="delete-account-password">`.
+7. **Solution:**
+   - Updated [frontend/src/components/ui/modal.jsx](../frontend/src/components/ui/modal.jsx) to store `onClose` in `onCloseRef`, run the focus/Escape-key `useEffect` only once on mount (`[]`), and focus `dialogRef.current` only when focus is not already inside the modal (`!dialogRef.current.contains(document.activeElement)`).
+   - Memoized `closeDeleteModal` with `useCallback` in [frontend/src/components/notewise/settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx).
+8. **Files Changed:**
+   - [frontend/src/components/ui/modal.jsx](../frontend/src/components/ui/modal.jsx)
+   - [frontend/src/components/notewise/settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors, `0` warnings), `npm --prefix studyHelp\frontend run build` (`vite build` succeeded, `2725` modules transformed), and `smoke.mjs` SSR render check (`19` components passed).
+   - Live browser typing test inside the modal: **Verification pending**.
+10. **Learning:**
+    - Reusable dialog/modal components must never put callback props like `onClose` into a focus-restoration `useEffect` dependency array; keep the latest callback in a `useRef` and focus the dialog container only when an autofocused child does not already own focus.
+
 ---
 
 ## Backend

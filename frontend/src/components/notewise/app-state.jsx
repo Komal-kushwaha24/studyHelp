@@ -7,6 +7,23 @@ const AppStateContext = createContext(null);
 function getStorageKey(scopeId) {
     return `${STORAGE_KEY_PREFIX}:${scopeId || 'guest'}`;
 }
+/**
+ * Remove a deleted user's locally persisted workspace cache so no notes,
+ * study-session caches, or tutor messages remain in the browser.
+ */
+export function clearWorkspaceStorageForUser(scopeId) {
+    if (!scopeId)
+        return;
+    scopeCache.delete(scopeId);
+    if (typeof window === 'undefined')
+        return;
+    try {
+        window.localStorage.removeItem(getStorageKey(scopeId));
+    }
+    catch {
+        // Ignore storage access errors
+    }
+}
 function mergeSavedState(raw) {
     if (!raw || typeof raw !== 'object')
         return emptyWorkspaceState;

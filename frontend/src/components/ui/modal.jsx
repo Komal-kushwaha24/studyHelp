@@ -5,15 +5,23 @@ import { cn } from '@/lib/cn'
 /** Accessible dialog modal with Escape key dismissal, backdrop click, and focus restoration. */
 export function Modal({ title, description, size = 'md', children, footer, onClose, className }) {
   const dialogRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
     const previouslyFocused = document.activeElement
-    dialogRef.current?.focus()
+    // Preserve focus if an autofocused child input inside the modal already holds it.
+    if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+      dialogRef.current.focus()
+    }
 
     function onKeyDown(e) {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose?.()
+        onCloseRef.current?.()
       }
     }
 
@@ -24,7 +32,7 @@ export function Modal({ title, description, size = 'md', children, footer, onClo
         previouslyFocused.focus()
       }
     }
-  }, [onClose])
+  }, [])
 
   return (
     <div className="modal-backdrop" onClick={onClose}>

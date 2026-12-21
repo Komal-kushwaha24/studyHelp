@@ -1,6 +1,7 @@
 
 import { Router } from "express";
 import {
+  deleteAccount,
   forgotPassword,
   getMe,
   login,
@@ -12,6 +13,7 @@ import {
 import { authenticate } from "../middleware/authenticate.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { validateRequest } from "../middleware/validate.js";
+import { deleteAccountSchema } from "../validation/deleteAccount.schema.js";
 import { loginSchema } from "../validation/login.schema.js";
 import {
   forgotPasswordSchema,
@@ -69,5 +71,13 @@ router.post("/logout", logout);
 
 // Protected endpoint returning the currently authenticated user's public profile.
 router.get("/me", authenticate, getMe);
+
+// Permanently delete the authenticated user's account, Storage PDFs, and data.
+router.delete(
+  "/account",
+  authenticate,
+  validateRequest(deleteAccountSchema),
+  deleteAccount,
+);
 
 export default router;

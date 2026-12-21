@@ -31,6 +31,8 @@ export function AuthPage({ page }) {
   const reset = page === 'reset-password'
   const resetToken = reset ? (searchParams.get('token')?.trim() ?? '') : ''
   const redirectTarget = location.state?.from?.pathname || '/dashboard'
+  const routeNotice =
+    typeof location.state?.notice === 'string' ? location.state.notice : ''
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -279,6 +281,12 @@ export function AuthPage({ page }) {
                         : 'Ready to pick up where you left off?'}
                 </p>
               </div>
+
+              {routeNotice && !error && (
+                <div className="inline-alert inline-alert--info" role="status" style={{ marginBottom: 16 }}>
+                  <span>{routeNotice}</span>
+                </div>
+              )}
 
               <form className="stack" onSubmit={handleSubmit}>
                 {signup && (

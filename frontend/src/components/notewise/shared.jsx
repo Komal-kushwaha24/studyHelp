@@ -115,9 +115,9 @@ export function CourseTabs({ id, active }) {
   return <Tabs items={items} activeId={active} ariaLabel="Study workspace tabs" />
 }
 
-export function Modal({ title, children, onClose, size }) {
+export function Modal({ title, description, footer, children, onClose, size }) {
   return (
-    <UIModal title={title} onClose={onClose} size={size}>
+    <UIModal title={title} description={description} footer={footer} onClose={onClose} size={size}>
       {children}
     </UIModal>
   )

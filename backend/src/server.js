@@ -21,6 +21,12 @@ app.use(express.json());
 app.use("/api/auth", authRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/study-sessions", studySessionRoutes);
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "API endpoint not found.",
+  });
+});
 // Centralized error handler must be mounted after all routes.
 app.use(errorHandler);
 
