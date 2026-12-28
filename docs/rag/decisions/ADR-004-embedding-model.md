@@ -1,0 +1,20 @@
+# ADR-004: Embedding Model & Dimensions (`gemini-embedding-001` via `@google/genai@1.52.0`)
+
+- **Status:** Proposed (Pending Phase 0 Sign-off + `GEMINI_API_KEY`)
+- **Context:** `@google/genai@1.52.0` is **already installed** in `backend/package.json`. Auditing `node_modules/@google/genai/dist/genai.d.ts` on `2026-12-28` confirmed:
+  - **`batchEmbedContents` does NOT exist** (`hasBatchEmbedContents: false`). Batching uses `ai.models.embedContent({ model, contents: [...], config })`.
+  - `config.outputDimensionality`, `config.taskType`, `config.title`, and `config.abortSignal` are supported.
+  - Legacy `text-embedding-004` shown in SDK docstrings is deprecated; **`gemini-embedding-001`** is the current Gemini embedding model (default `3072` dims, Matryoshka Representation Learning truncation supporting `3072`, `1536`, `768`, down to `128`).
+- **Problem:** Choose an embedding model and dimension count that balance retrieval quality, `pgvector` HNSW compatibility (`2,000`-dim ceiling for standard `vector`), storage cost, and existing vendor stack.
+- **Options Considered:**
+  1. **`gemini-embedding-001` at `outputDimensionality: 1536` (`vector(1536)`):** Fits cleanly inside `pgvector`'s `2,000`-dim HNSW cap, 50% less DB storage/RAM than `3072`, strong MRL quality, same API key & SDK as Gemini LLM.
+  2. **`gemini-embedding-001` at `3072` (`halfvec(3072)`):** Slightly higher maximum vector fidelity, but requires `halfvec_cosine_ops` and double storage/bandwidth vs `1536` (and cannot use standard `vector` HNSW).
+  3. **`gemini-embedding-001` at `768` (`vector(768)`):** Smallest/fastest storage, slightly lower recall on fine-grained technical terminology compared to `1536`.
+  4. **OpenAI `text-embedding-3-small` / local HuggingFace models:** Adds extra API vendor/billing key or local CPU/GPU runtime (conflicting with ADR-010 Node-only initial design).
+- **Final Decision:** **`gemini-embedding-001` with explicit `GEMINI_EMBEDDING_DIMENSIONS=1536`**, `taskType: 'RETRIEVAL_DOCUMENT'` for ingestion (with optional chunk `title`), and `taskType: 'RETRIEVAL_QUERY'` for user queries, validated at runtime (`vector.length === 1536`).
+- **Why This Decision Was Selected:** Single vendor/SDK already installed, zero extra keys/infra, full compatibility with **exact search today** and **standard `vector` HNSW later** (without `halfvec` casting quirks), and balanced cost/recall for academic English PDFs.
+- **Advantages:** Simple ops, asymmetric retrieval task types improve Q↔passage alignment, runtime dimension check prevents silent schema mismatch.
+- **Disadvantages:** External API dependency (rate limits, latency, privacy: PDF text leaves backend to Google Gemini API), and changing model/dimensions later requires re-embedding all existing chunks.
+- **Trade-offs:** `1536` trades negligible theoretical loss vs `3072` for 2× smaller vectors and staying under `pgvector`'s `2,000`-dim standard `vector` HNSW limit if/when indexing is justified by benchmarking (see [ADR-005](ADR-005-vector-database.md)).
+- **Consequences:** Store `embedding_model` and `embedding_dimensions` on `public.documents` so future migrations can safely detect and trigger `POST /api/documents/:id/reprocess` for outdated embeddings without dropping live chunks prematurely. Disclose clearly that extracted PDF text is sent over HTTPS to Google's Gemini API (see [security.md](../security.md)). Never expose `GEMINI_API_KEY` to the browser. **Verification caveat:** Exact model ID (`gemini-embedding-001`), supported `outputDimensionality: 1536`, task types (`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`), and live batching via `ai.models.embedContent({ contents: [...] })` are **not yet live-verified** because `GEMINI_API_KEY` is currently empty in `backend/.env`. Do not claim live API verification until real calls succeed.
+- **Conditions That Could Justify Changing This Decision:** Phase 9 evaluation shows material recall gain from `halfvec(3072)`, strict zero-cloud-egress privacy requirements necessitate local/self-hosted embeddings, or Gemini pricing/deprecation changes.

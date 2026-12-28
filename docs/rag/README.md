@@ -1,0 +1,41 @@
+# StudyHelp — Basic RAG Documentation (`docs/rag/`)
+
+**Audit Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Revision:** Critical architecture review (`2026-12-28`)
+**Current Status:** **Phases 1–2 implemented & unit-tested (`155/155` backend tests, `2026-12-28`)** · Phases 3–9 not yet implemented
+
+This directory documents the architecture, security threat model, phase-wise implementation roadmap, Architecture Decision Records (ADRs), testing/evaluation strategy, troubleshooting history, and MCA placement interview preparation for StudyHelp's document-grounded RAG pipeline.
+
+> [!IMPORTANT]
+> **Strict Status Honesty Rule:** Nothing in `docs/rag/` marks a RAG feature as implemented until code, migrations, and actual test runs succeed. All ADRs below are **`Proposed`** pending approval before Phase 1 starts. No application source code has been modified.
+
+## Documentation Map
+
+| File | Purpose | Status |
+| --- | --- | --- |
+| [architecture.md](architecture.md) | Repository audit, revised Node.js RAG architecture, safe reprocessing state machine, composite-FK DB schema, exact-first indexing, API contracts, separated backend maintenance items | Revised & ready for review |
+| [security.md](security.md) | Trust boundaries, prompt-injection & untrusted-PDF threat model, blast-radius containment, privacy/egress notes, ownership defense in depth | Revised & ready for review |
+| [implementation-roadmap.md](implementation-roadmap.md) | Phase 1–9 dependency-aware RAG roadmap (Phase 0 sign-off) with separated non-RAG maintenance recommendations | Revised & ready for review |
+| [decisions/ADR-001-pdf-extraction.md](decisions/ADR-001-pdf-extraction.md) | `unpdf@3.1.0` vs `pdfjs-dist` vs `pdf-parse` | **Accepted (Phase 1)** |
+| [decisions/ADR-002-text-cleaning.md](decisions/ADR-002-text-cleaning.md) | Custom JS page-aware cleaning | **Accepted (Phase 2)** |
+| [decisions/ADR-003-chunking-strategy.md](decisions/ADR-003-chunking-strategy.md) | Structure-aware recursive chunking (`600–800` tokens, `80–120` overlap hypothesis) | Proposed |
+| [decisions/ADR-004-embedding-model.md](decisions/ADR-004-embedding-model.md) | `gemini-embedding-001` via `@google/genai@1.52.0` (`1536` dims) | Proposed |
+| [decisions/ADR-005-vector-database.md](decisions/ADR-005-vector-database.md) | PostgreSQL + `pgvector`: **exact cosine search first**, HNSW-compatible later | Proposed (revised) |
+| [decisions/ADR-006-retrieval-strategy.md](decisions/ADR-006-retrieval-strategy.md) | Exact cosine Top-K (`3–5`) + pre-filtering + `active_ingestion_id` + threshold | Proposed (revised) |
+| [decisions/ADR-007-llm-generation.md](decisions/ADR-007-llm-generation.md) | Grounded Gemini generation, delimiter limits, uncertainty communication | Proposed (revised) |
+| [decisions/ADR-008-chat-history-and-citations.md](decisions/ADR-008-chat-history-and-citations.md) | Composite-FK chat history + **citation provenance vs answer faithfulness** | Proposed (revised) |
+| [decisions/ADR-009-processing-and-scalability.md](decisions/ADR-009-processing-and-scalability.md) | Explicit-state atomic claims, endpoint semantics, fenced staged writes, startup/periodic stale recovery | Proposed (revised) |
+| [decisions/ADR-010-nodejs-vs-python.md](decisions/ADR-010-nodejs-vs-python.md) | Pure Node.js ES modules initially vs Python microservice | Proposed |
+| [testing/test-strategy.md](testing/test-strategy.md) | Planned vs executed test clarity; exact-vs-HNSW, provenance/faithfulness, injection, concurrency, lease recovery | Revised & ready for review |
+| [testing/retrieval-evaluation.md](testing/retrieval-evaluation.md) | Evaluation dataset template & Recall@K, Precision@K, MRR, Citation Provenance, Page Accuracy, Faithfulness | Revised & ready for review |
+| [interview-preparation.md](interview-preparation.md) | Concept & scenario Q&A including all 7 critical review trade-offs | Revised & ready for review |
+| [troubleshooting.md](troubleshooting.md) | Real audit findings separated into non-RAG maintenance vs RAG prerequisites | Revised & ready for review |
+
+## Phase Completion Docs (`phases/`)
+
+- [phases/phase-01-pdf-extraction.md](phases/phase-01-pdf-extraction.md) — **Done (`148/148` at end of Phase 1)**
+- [phases/phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) — **Done (`155/155` backend tests)**
+
+`phase-03-chunking.md` through `phase-09-testing-and-evaluation.md` will be written after each phase is implemented and verified.
+
+## Related Existing Repo Docs
+- [../architecture.md](../architecture.md) · [../setup.md](../setup.md) · [../authentication/README.md](../authentication/README.md) · [../pdf-management/README.md](../pdf-management/README.md) · [../study-sessions/01-study-sessions-api.md](../study-sessions/01-study-sessions-api.md) · [../troubleshooting.md](../troubleshooting.md) · [../interview-preparation.md](../interview-preparation.md)
