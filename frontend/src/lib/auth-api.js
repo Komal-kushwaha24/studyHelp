@@ -190,10 +190,27 @@ export function resetPassword({ token, password }) {
   )
 }
 
+// Purely client-side expiry check to avoid noisy 401 console errors on idle tabs.
+// Server JWT verification remains the sole security authority.
+function isJwtExpiringSoon(token, skewSeconds = 10) {
+  if (typeof token !== 'string') return true
+  const parts = token.split('.')
+  if (parts.length !== 3) return false
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')
+    const payload = JSON.parse(atob(padded))
+    if (typeof payload?.exp !== 'number') return false
+    return payload.exp * 1000 <= Date.now() + skewSeconds * 1000
+  } catch {
+    return false
+  }
+}
+
 /**
  * Execute an authenticated API request using the in-memory access token.
- * If the server responds with HTTP 401, refreshes once via the single-flight
- * refresh mechanism and retries the original request a single time.
+ * Proactively refreshes an expired/expiring token via single-flight refresh,
+ * and still retries once if the server responds with HTTP 401.
  *
  * @param {string} url
  * @param {RequestInit} [options]
@@ -221,7 +238,27 @@ export async function fetchWithAuth(
     })
   }
 
-  let response = await execute(getAccessToken())
+  let token = getAccessToken()
+  if (isJwtExpiringSoon(token)) {
+    let refreshed
+    try {
+      refreshed = await refreshSession()
+    } catch (error) {
+      setAccessToken(null)
+      onAuthFailure?.()
+      throw error
+    }
+
+    token = refreshed?.accessToken ?? null
+    if (!token) {
+      setAccessToken(null)
+      onAuthFailure?.()
+      throw new ApiError('Session expired. Please log in again.', { status: 401 })
+    }
+    setAccessToken(token)
+  }
+
+  let response = await execute(token)
 
   if (response.status === 401) {
     let refreshed

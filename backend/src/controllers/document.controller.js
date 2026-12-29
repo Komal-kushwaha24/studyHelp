@@ -9,9 +9,10 @@ import { validatePdfBinarySignature } from "../middleware/upload.js";
 
 const TITLE_MAX_LENGTH = 200;
 const FILENAME_MAX_LENGTH = 150;
-// Short lifetime (60s) limits sharing of direct Storage URLs while giving the
-// frontend plenty of time to load the PDF in an iframe or trigger a download.
-export const SIGNED_URL_EXPIRES_SECONDS = 60;
+// Short lifetime (15 min) matches the access JWT TTL so students can read,
+// switch tabs, and jump to cited pages without hitting InvalidJWT mid-session,
+// while still keeping direct Storage URLs private and temporary.
+export const SIGNED_URL_EXPIRES_SECONDS = 900;
 
 /**
  * Strip directory segments and unsafe characters from an uploaded filename so
