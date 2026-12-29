@@ -1,6 +1,6 @@
 # ADR-009: Background Processing, Safe Reprocessing State Machine & Stale Job Recovery
 
-- **Status:** Proposed — **Revised (`2026-12-28`)** (Pending Phase 0 Sign-off)
+- **Status:** **Accepted & Live-DB Verified (`2026-12-29`, implemented in Phase 6)**
 - **What Changed from Initial Draft:**
   1. Resolved the reprocessing contradiction: `ready` documents can now be safely reprocessed via **`POST /api/documents/:id/reprocess`** using **versioned staging + atomic swap (`active_ingestion_id`)** — previously valid chunks remain live until the new run succeeds!
   2. Replaced naive elapsed-time stale detection with a **heartbeat lease (`processing_heartbeat_at`, `30s` updates, `5 min` expiration) + fencing token (`processing_attempt_id`) + bounded `processing_attempts` (`3`)** so slow legitimate PDFs are never falsely killed and zombie attempts cannot overwrite newer commits.

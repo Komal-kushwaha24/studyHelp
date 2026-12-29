@@ -1,11 +1,11 @@
 # StudyHelp RAG — Test Strategy
 
-**Executed Baseline (`2026-12-29`, after Phase 5):**
-- `cd backend && npm test`: **EXECUTED (`2026-12-29`, Phase 4) — `169 / 169` passed (`0` fail, `5.15s`)** *(no JS modified in Phase 5)*.
-- Live Gemini smoke test (`geminiProvider`): **EXECUTED (`2026-12-29`)** — `gemini-embedding-001` `1536` dims, `RETRIEVAL_DOCUMENT` batching + `title`, `RETRIEVAL_QUERY`, `countTokens`, `docNorm: 0.6923`, `simDeadlock: 0.7487` vs `simBtree: 0.4834`.
-- Live Supabase PostgreSQL Phase 5 migration checks (rolled-back tx): **EXECUTED (`2026-12-29`) — `7 / 7` passed** (`document_chunks: 0`, `documents: 5` intact).
+**Executed Baseline (`2026-12-29`, after Phase 6):**
+- `cd backend && npm test`: **EXECUTED — `176 / 176` passed (`0` fail, `5.51s`)** *(140 existing + 8 Phase 1 + 7 Phase 2 + 7 Phase 3 + 7 Phase 4 + 7 Phase 6).*
+- Live Gemini smoke test (`geminiProvider`): **EXECUTED (`2026-12-29`, Phase 4)** — `gemini-embedding-001` `1536` dims, `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY`, `countTokens`.
+- Live Supabase PostgreSQL checks (rolled-back tx): **Phase 5 (`7 / 7`)** + **Phase 6 (`8 / 8`)** **passed** (`document_chunks: 0`, `documents: 5` intact).
 - `cd frontend && npm run lint`: **EXECUTED (`2026-12-28` audit) — exit `0`, `0` errors, `0` warnings** *(unchanged)*.
-- **Phases 6–9 tests below:** **PLANNED — NOT EXECUTED YET**.
+- **Phases 7–9 tests below:** **PLANNED — NOT EXECUTED YET**.
 
 Never mix planned tests with executed results. Mark `[x]` only after running the command and recording the real pass/fail count.
 
@@ -34,13 +34,13 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 - [x] *Executed (`2026-12-29`, live Supabase rolled-back tx — chunks only; tutor tables in Phase 8):* Deleting a document cascades `document_chunks` (both live and staged rows).
 - [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Staged reprocessing chunks (`new_attempt_id`) coexist cleanly with live chunks (`active_ingestion_id`) under `UNIQUE (document_id, ingestion_id, chunk_index)`; duplicate `(document_id, ingestion_id, chunk_index)` rejected (`23505`), `page_end < page_start` rejected (`23514`), `vector(768)` rejected (`22000`), and exact cosine query excludes staged rows & orders closest first.
 
-### 4. Concurrency, Safe Reprocessing, Stale Lease & Server Restart (Phase 6, Unit + Integration)
-- [ ] *Planned:* **Endpoint state enforcement:** `/process` rejects `failed`/`ready` (`409`), `/retry` rejects `uploaded`/`ready`/exhausted-attempts (`409`), `/reprocess` rejects `uploaded`/`failed` (`409`).
-- [ ] *Planned:* **Concurrent document processing:** two simultaneous claims on the same eligible document allow **only one** atomic claim (`409` on the second).
-- [ ] *Planned:* **Fenced staged chunk inserts:** a stale worker whose `processing_attempt_id` no longer matches `documents.processing_attempt_id` inserts **`0` chunks** and aborts immediately (cannot write or commit!).
-- [ ] *Planned:* **Scoped rollback & orphan cleanup:** failing mid-way through `/reprocess` deletes ONLY staged chunks for `new_attempt_id` (`ingestion_id IS DISTINCT FROM active_ingestion_id`), records `last_processing_error`, and keeps `status = 'ready'` + all old `active_ingestion_id` chunks **100% intact**. Orphan cleanup removes only unreferenced non-live, non-claimed `ingestion_id` rows.
-- [ ] *Planned:* **Startup / periodic stale recovery & idempotency:** expired `processing_heartbeat_at` lease is safely reclaimed/recovered (one tx per doc with `FOR UPDATE SKIP LOCKED` + observed `processing_attempt_id` match; initial → `failed`, reprocess → stays `ready` with `last_processing_error`). Running recovery twice or concurrently is idempotent; still-running `30s`-heartbeating jobs are **NOT** falsely failed.
-- [ ] *Planned:* **Simulated server restart:** leave row in `processing` with expired heartbeat, invoke `server.js` startup recovery hook → row recovers safely without stuck state or orphaned staging chunks.
+### 4. Concurrency, Safe Reprocessing, Stale Lease & Server Restart (Phase 6, Unit + Live Rolled-Back DB Verified)
+- [x] *Executed (`2026-12-29`, `rag-ingestion.test.js`):* **Endpoint state enforcement:** `/process` rejects `failed`/`ready` (`409`), `/retry` rejects `uploaded`/`ready`/exhausted-attempts (`409`), `/reprocess` rejects `uploaded`/`failed` (`409`).
+- [x] *Executed (`2026-12-29`, unit + live DB):* **Concurrent document processing:** two simultaneous claims allow **only one** atomic claim (`[202, 409]` / second returns `null`).
+- [x] *Executed (`2026-12-29`, unit + live DB):* **Fenced staged chunk inserts:** stale worker token (`FOR SHARE` check) inserts **`0` chunks** (`fencedOut: true`) and aborts cleanly.
+- [x] *Executed (`2026-12-29`, live DB):* **Scoped rollback & orphan cleanup:** failed `/reprocess` deletes ONLY staged chunks, records `last_processing_error`, keeps `status = 'ready'` + live chunks intact; orphan cleanup sweeps only unreferenced non-live, non-claimed chunks.
+- [x] *Executed (`2026-12-29`, unit + live DB):* **Stale recovery & idempotency:** expired heartbeat lease recovered cleanly (`reprocess_preserved_ready`), running twice is idempotent (`recovered: false`). *(Full real server-restart E2E still planned in Phase 9.)*
+- [ ] *Planned (Phase 9):* **Simulated full process restart E2E:** stop/restart Express while a real PDF job is mid-run.
 
 ### 5. Retrieval, Exact-vs-HNSW Benchmarking & Filtered Search (Phases 6 & 9)
 - [ ] *Planned:* **Filtered vector search:** SQL returns strictly `user_id = $1 AND document_id = $2 AND status = 'ready' AND c.ingestion_id = d.active_ingestion_id`. Staged chunks from an in-progress reprocess never appear.

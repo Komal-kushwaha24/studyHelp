@@ -1,10 +1,12 @@
 import cors from "cors";
 import "./config/env.js";
 import express from "express";
+import { ragConfig } from "./config/rag.js";
 import authRoutes from "./routes/auth.routes.js";
 import documentRoutes from "./routes/document.routes.js";
 import studySessionRoutes from "./routes/studySession.routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import { ingestionService } from "./services/rag/ingestion.service.js";
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -30,6 +32,43 @@ app.use("/api", (req, res) => {
 // Centralized error handler must be mounted after all routes.
 app.use(errorHandler);
 
-app.listen(port, () => {
+async function runSafeStaleRecovery() {
+  try {
+    const summary = await ingestionService.recoverStaleProcessingJobs();
+    if (
+      summary.scanned > 0 ||
+      summary.orphanedChunksDeleted > 0
+    ) {
+      console.log("RAG stale-job recovery summary:", summary);
+    }
+  } catch (error) {
+    // Do not crash unrelated auth/document routes if PostgreSQL is briefly unavailable.
+    console.warn("RAG stale-job recovery skipped:", {
+      code: error?.code,
+      message: error?.message || "Unknown error",
+    });
+  }
+}
+
+const server = app.listen(port, () => {
   console.log(`StudyHelp backend listening on port ${port}`);
+  // Explicit startup recovery for interrupted in-process ingestion leases.
+  runSafeStaleRecovery();
 });
+
+// Optional periodic sweep for expired leases (unref'd so tests/exits aren't blocked).
+const recoveryTimer = setInterval(
+  runSafeStaleRecovery,
+  ragConfig.ingestion.recoveryIntervalMs,
+);
+if (typeof recoveryTimer.unref === "function") {
+  recoveryTimer.unref();
+}
+
+function stopRecoveryTimer() {
+  clearInterval(recoveryTimer);
+}
+process.on("SIGTERM", stopRecoveryTimer);
+process.on("SIGINT", stopRecoveryTimer);
+
+export { app, server };

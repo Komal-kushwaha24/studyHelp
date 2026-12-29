@@ -13,6 +13,18 @@ export const DEFAULT_EMBEDDING_MAX_RETRIES = 3;
 export const DEFAULT_EMBEDDING_BASE_DELAY_MS = 500;
 export const DEFAULT_LLM_MODEL = "gemini-flash-latest";
 
+export const DEFAULT_MAX_CONCURRENT_INGESTIONS = 2;
+export const DEFAULT_MAX_PROCESSING_ATTEMPTS = 3;
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
+export const DEFAULT_STALE_LEASE_MS = 5 * 60_000;
+export const DEFAULT_RECOVERY_INTERVAL_MS = 5 * 60_000;
+export const DEFAULT_CHUNK_INSERT_BATCH_SIZE = 50;
+
+export const DEFAULT_RAG_TOP_K = 4;
+// Left at 0 (no cutoff) intentionally until Phase 9 sweeps real textbook
+// questions to calibrate an evidence-backed similarity threshold.
+export const DEFAULT_RAG_MIN_SIMILARITY = 0;
+
 /**
  * Parse a positive integer environment variable safely, falling back to the
  * provided default when unset or invalid.
@@ -34,6 +46,17 @@ function parseNonNegativeInt(rawValue, fallback) {
   }
   const parsed = Number.parseInt(String(rawValue).trim(), 10);
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+/**
+ * Parse a bounded floating-point similarity value inside [0, 1].
+ */
+function parseUnitFloat(rawValue, fallback) {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === "") {
+    return fallback;
+  }
+  const parsed = Number.parseFloat(String(rawValue).trim());
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : fallback;
 }
 
 /**
@@ -105,8 +128,52 @@ export function resolveGeminiConfig(env = process.env) {
   };
 }
 
+/**
+ * Build ingestion worker lease, retry, and concurrency configuration.
+ */
+export function resolveIngestionConfig(env = process.env) {
+  return {
+    maxConcurrentIngestions: parsePositiveInt(
+      env.RAG_MAX_CONCURRENT_INGESTIONS,
+      DEFAULT_MAX_CONCURRENT_INGESTIONS,
+    ),
+    maxProcessingAttempts: parsePositiveInt(
+      env.RAG_MAX_PROCESSING_ATTEMPTS,
+      DEFAULT_MAX_PROCESSING_ATTEMPTS,
+    ),
+    heartbeatIntervalMs: parsePositiveInt(
+      env.RAG_HEARTBEAT_INTERVAL_MS,
+      DEFAULT_HEARTBEAT_INTERVAL_MS,
+    ),
+    staleLeaseMs: parsePositiveInt(env.RAG_STALE_LEASE_MS, DEFAULT_STALE_LEASE_MS),
+    recoveryIntervalMs: parsePositiveInt(
+      env.RAG_RECOVERY_INTERVAL_MS,
+      DEFAULT_RECOVERY_INTERVAL_MS,
+    ),
+    chunkInsertBatchSize: parsePositiveInt(
+      env.RAG_CHUNK_INSERT_BATCH_SIZE,
+      DEFAULT_CHUNK_INSERT_BATCH_SIZE,
+    ),
+  };
+}
+
+/**
+ * Build exact cosine similarity retrieval settings.
+ */
+export function resolveRetrievalConfig(env = process.env) {
+  return {
+    topK: Math.min(20, parsePositiveInt(env.RAG_TOP_K, DEFAULT_RAG_TOP_K)),
+    minSimilarity: parseUnitFloat(
+      env.RAG_MIN_SIMILARITY,
+      DEFAULT_RAG_MIN_SIMILARITY,
+    ),
+  };
+}
+
 export const ragConfig = {
   maxPdfPages: parsePositiveInt(process.env.MAX_PDF_PAGES, DEFAULT_MAX_PDF_PAGES),
   chunking: resolveChunkingConfig(process.env),
   gemini: resolveGeminiConfig(process.env),
+  ingestion: resolveIngestionConfig(process.env),
+  retrieval: resolveRetrievalConfig(process.env),
 };

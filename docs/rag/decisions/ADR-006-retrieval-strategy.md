@@ -1,6 +1,6 @@
 # ADR-006: Retrieval Strategy (Exact Cosine Top-K + Pre-Filtering + Active Generation)
 
-- **Status:** Proposed — **Revised (`2026-12-28`)** (Pending Phase 0 Sign-off)
+- **Status:** **Accepted & Live-DB Verified (`2026-12-29`, implemented in Phase 6)**
 - **What Changed from Initial Draft:** Aligned with [ADR-005](ADR-005-vector-database.md) (**exact cosine search first**, no assumed HNSW) and [ADR-009](ADR-009-processing-and-scalability.md) (added `AND c.ingestion_id = d.active_ingestion_id` filter so staged reprocessing chunks are **never** retrieved!).
 - **Context:** Every question targets an owned `ready` PDF (`req.user.id`). During safe reprocessing, staged chunks coexist under a separate `ingestion_id`.
 - **Problem:** Retrieve the most relevant passages with zero cross-user, cross-document, or uncommitted-chunk leakage, while refusing low-relevance queries cleanly.
@@ -14,5 +14,5 @@
 - **Advantages:** Exact ranking, zero leaked/partial chunks, zero filtered-HNSW recall drops, length-invariant cosine similarity (`1 - distance`).
 - **Disadvantages:** Dense retrieval alone can miss exact rare acronyms, error codes, or literal symbols.
 - **Trade-offs:** Simpler baseline and exact recall prioritized over keyword-exact boosting and extra rerank latency.
-- **Consequences:** `RAG_MIN_SIMILARITY` is configurable in `config/rag.js` and **must** be swept on the Phase 9 dataset (balancing false refusals vs unanswerable leaks — never guessed arbitrarily).
+- **Consequences:** `RAG_MIN_SIMILARITY` defaults to **`0`** (no guessed cutoff) in `backend/src/config/rag.js` and **must** be swept on the Phase 9 dataset (balancing false refusals vs unanswerable leaks — never guessed arbitrarily). `chunk.repository.js` (`searchSimilarChunksExact`) and `retrieval.service.js` are implemented and verified (`176/176` backend tests + `8/8` live rolled-back DB checks).
 - **Conditions That Could Justify Changing This Decision:** Phase 9 shows exact jargon misses → add PostgreSQL `tsvector` + RRF hybrid search; answer sits at rank 6–10 → add reranking; filtered pool grows large and exact `p95` breaches budget → add HNSW per [ADR-005](ADR-005-vector-database.md).

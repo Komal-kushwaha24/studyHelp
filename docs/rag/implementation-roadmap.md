@@ -26,7 +26,7 @@
 | Phase 3 | Chunking Strategy & Chunk Metadata | **Completed & unit-tested (`162/162` backend tests, `2026-12-28`)** — [phase-03-chunking.md](phases/phase-03-chunking.md) | Phase 2 |
 | Phase 4 | Gemini Embedding Integration | **Completed, unit-tested (`169/169`) & live-verified (`2026-12-29`)** — [phase-04-embeddings.md](phases/phase-04-embeddings.md) | Phase 3 + `GEMINI_API_KEY` |
 | Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | **Completed & live DB verified (`2026-12-29`)** — [phase-05-pgvector.md](phases/phase-05-pgvector.md) | Live DB verified + Phase 4 |
-| Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | Not started | Phases 1–5 |
+| Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | **Completed (`176/176` tests + `8/8` live DB checks, `2026-12-29`)** — [phase-06-retrieval.md](phases/phase-06-retrieval.md) | Phases 1–5 |
 | Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | Not started | Phase 6 |
 | Phase 8 | Composite-FK Chat History, Citations & Frontend Wiring | Not started | Phase 7 + label confirmation |
 | Phase 9 | Integration Tests, Exact-vs-HNSW Benchmark, Faithfulness & Security Eval | Not started | Phase 8 |
@@ -74,16 +74,10 @@
 - **Verified (live DB, rolled-back test tx — zero fake rows left):** `vector 0.8.2` installed, RLS enabled (`0` policies), `7/7` checks passed (cross-user composite FK `23503`, staged/live coexistence, duplicate `23505`, page range `23514`, vector dim `22000`, exact cosine excludes staged & orders, cascade delete clears chunks); live counts intact (`users: 7`, `documents: 5`, `document_chunks: 0`).
 - **Docs:** [phase-05-pgvector.md](phases/phase-05-pgvector.md), `ADR-005` marked **Accepted & Live-Verified**.
 
-### Phase 6 — Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval
-- **Objective:** Implement atomic staging/swap ingestion (`uploaded`, `failed`, and safe `ready` reprocessing), fencing-token heartbeat lease + stale recovery, and parameterized **exact cosine** Top-K retrieval.
-- **Tasks:**
-  1. `document.repository.js`: **separate explicit-state atomic claim methods** (`claimInitialProcessing` for `uploaded`, `claimRetryProcessing` for `failed` with no `active_ingestion_id` and `processing_attempts < max`, `claimReprocessing` for `ready` with `active_ingestion_id IS NOT NULL`), `updateHeartbeat(id, userId, attemptId)`, `commitIngestionSwap(...)`, `failIngestionAttempt(...)`, and idempotent `recoverStaleProcessingJobs()` (`FOR UPDATE SKIP LOCKED`, one tx per doc, matches observed expired `processing_attempt_id`).
-  2. `chunk.repository.js`: **fenced staged chunk insert** (verifies `processing_attempt_id = $attemptId` inside SQL/tx before every batch write!), scoped rollback deleting only non-live `$attemptId` chunks, orphan-staging cleanup helper, and **exact** cosine query filtering `c.user_id = $1 AND c.document_id = $2 AND d.status = 'ready' AND c.ingestion_id = d.active_ingestion_id`.
-  3. `ingestion.service.js`: concurrency cap (`2`), `30s` heartbeat interval, external calls outside DB transactions; wire `recoverStaleProcessingJobs()` into `backend/src/server.js` startup hook (+ optional `.unref()`'d periodic interval cleared on shutdown).
-  4. `retrieval.service.js`: query embedding + Top-K (`3–5`, default `4`) + configurable `RAG_MIN_SIMILARITY`.
-  5. Mount `POST /api/documents/:id/process` (`uploaded` only), `POST /api/documents/:id/retry` (`failed` initial only), `POST /api/documents/:id/reprocess` (`ready` only), `GET /api/documents/:id/status`.
-  6. Tests: wrong-state `409` on all 3 endpoints, concurrent claim (`409`), fenced batch-insert rejection for zombie workers, failed reprocess preserves old live chunks, startup/periodic stale recovery idempotency vs active heartbeating job, orphan staging cleanup, cross-user `0` rows.
-- **Docs:** `docs/rag/phases/phase-06-retrieval.md`, mark `ADR-006` & `ADR-009` Accepted.
+### Phase 6 — Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval *(Completed `2026-12-29`)*
+- **Implemented:** Extended [rag.js](../../backend/src/config/rag.js) + `.env.example`; added [document.repository.js](../../backend/src/repositories/document.repository.js), [chunk.repository.js](../../backend/src/repositories/chunk.repository.js), [ingestion.service.js](../../backend/src/services/rag/ingestion.service.js), [retrieval.service.js](../../backend/src/services/rag/retrieval.service.js), [ragIngestion.controller.js](../../backend/src/controllers/ragIngestion.controller.js); wired `/status`, `/process`, `/retry`, `/reprocess` (rate-limited) in [document.routes.js](../../backend/src/routes/document.routes.js) and startup/periodic recovery in [server.js](../../backend/src/server.js); `7` tests in [rag-ingestion.test.js](../../backend/test/rag-ingestion.test.js).
+- **Verified:** `backend npm test` passed **`176 / 176`** (`0` fail, `5.51s`); live rolled-back PostgreSQL integration check passed **`8 / 8`** (atomic claim, heartbeat fencing, `FOR SHARE` zombie block, commit swap, live isolation during reprocess, failed reprocess preserves live chunks, idempotent stale recovery, safe orphan cleanup; `document_chunks: 0` live).
+- **Docs:** [phase-06-retrieval.md](phases/phase-06-retrieval.md), `ADR-006` & `ADR-009` marked **Accepted & Live-DB Verified**.
 
 ### Phase 7 — Grounded Context Builder, Generation & Citation Provenance Validator
 - **Objective:** Assemble bounded context safely (prompt-injection blast-radius controls + `<document_context>` + separate `systemInstruction`), generate grounded answers via Gemini, handle uncertainty/abstention, and validate **citation provenance** (clearly separated from answer faithfulness).
