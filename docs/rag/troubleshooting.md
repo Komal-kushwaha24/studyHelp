@@ -39,9 +39,7 @@ Only real, verified findings are recorded here — strictly separated into **Exi
 - **Verified Evidence (`2026-12-28`):** `hasBatchEmbedContents: false`. Use `ai.models.embedContent({ model, contents: [...], config })`.
 
 ### RAG-AUDIT-002: Live PostgreSQL check unreachable on `2026-12-28`
-- **Status:** Open (verify before Phase 5)
-- **Error Message:** `{"status":"ERROR","message":"Connection terminated unexpectedly"}`
-- **Root Cause:** Not confirmed (Supabase project may be paused or transient network issue). Re-verify `vector 0.8.2` availability and `20261221115000` migration status once active.
+- **Status:** **Resolved (`2026-12-29`)** — live connection succeeded (`role: postgres`, `rolbypassrls: true`, `vector 0.8.2` installed, all 7 existing tables live incl. `study_sessions` & `study_session_documents`); Phase 5 migration applied & verified (`7/7` rolled-back checks).
 
 ### RAG-AUDIT-003: `GEMINI_API_KEY` empty in `backend/.env`
 - **Status:** **Resolved (`2026-12-29`)** — key configured in local `backend/.env`; live smoke test passed (`gemini-embedding-001`, `1536` dims).

@@ -1,10 +1,11 @@
 # StudyHelp RAG — Test Strategy
 
-**Executed Baseline (`2026-12-29`, after Phase 4):**
-- `cd backend && npm test`: **EXECUTED — `169 / 169` passed (`0` fail, `5.15s`)** *(140 existing + 8 Phase 1 + 7 Phase 2 + 7 Phase 3 + 7 Phase 4).*
+**Executed Baseline (`2026-12-29`, after Phase 5):**
+- `cd backend && npm test`: **EXECUTED (`2026-12-29`, Phase 4) — `169 / 169` passed (`0` fail, `5.15s`)** *(no JS modified in Phase 5)*.
 - Live Gemini smoke test (`geminiProvider`): **EXECUTED (`2026-12-29`)** — `gemini-embedding-001` `1536` dims, `RETRIEVAL_DOCUMENT` batching + `title`, `RETRIEVAL_QUERY`, `countTokens`, `docNorm: 0.6923`, `simDeadlock: 0.7487` vs `simBtree: 0.4834`.
+- Live Supabase PostgreSQL Phase 5 migration checks (rolled-back tx): **EXECUTED (`2026-12-29`) — `7 / 7` passed** (`document_chunks: 0`, `documents: 5` intact).
 - `cd frontend && npm run lint`: **EXECUTED (`2026-12-28` audit) — exit `0`, `0` errors, `0` warnings** *(unchanged)*.
-- **Phases 5–9 tests below:** **PLANNED — NOT EXECUTED YET**.
+- **Phases 6–9 tests below:** **PLANNED — NOT EXECUTED YET**.
 
 Never mix planned tests with executed results. Mark `[x]` only after running the command and recording the real pass/fail count.
 
@@ -27,11 +28,11 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 - [x] *Executed (`2026-12-29`):* `429` / `503` retries with exponential backoff + jitter; `401` fails fast without leaking API key; `TimeoutError` maps to `504` / `GEMINI_TIMEOUT`; missing key throws `GeminiConfigError`.
 
 ### 3. Database Ownership & Composite FKs (Phases 5 & 8, DB Integration)
-- [ ] *Planned:* Inserting `document_chunks` with `(userB, docA)` rejected by composite FK.
-- [ ] *Planned:* Inserting `tutor_conversations` with `(userB, docA)` rejected by composite FK.
-- [ ] *Planned:* Inserting `tutor_messages` with `(userB, conversationA)` rejected by composite FK.
-- [ ] *Planned:* Deleting a document cascades `document_chunks`, `tutor_conversations`, and `tutor_messages`.
-- [ ] *Planned:* Staged reprocessing chunks (`new_attempt_id`) coexist cleanly with live chunks (`active_ingestion_id`) under `UNIQUE (document_id, ingestion_id, chunk_index)`.
+- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Inserting `document_chunks` with `(userB, docA)` rejected by composite FK (`23503`).
+- [ ] *Planned (Phase 8):* Inserting `tutor_conversations` with `(userB, docA)` rejected by composite FK.
+- [ ] *Planned (Phase 8):* Inserting `tutor_messages` with `(userB, conversationA)` rejected by composite FK.
+- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx — chunks only; tutor tables in Phase 8):* Deleting a document cascades `document_chunks` (both live and staged rows).
+- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Staged reprocessing chunks (`new_attempt_id`) coexist cleanly with live chunks (`active_ingestion_id`) under `UNIQUE (document_id, ingestion_id, chunk_index)`; duplicate `(document_id, ingestion_id, chunk_index)` rejected (`23505`), `page_end < page_start` rejected (`23514`), `vector(768)` rejected (`22000`), and exact cosine query excludes staged rows & orders closest first.
 
 ### 4. Concurrency, Safe Reprocessing, Stale Lease & Server Restart (Phase 6, Unit + Integration)
 - [ ] *Planned:* **Endpoint state enforcement:** `/process` rejects `failed`/`ready` (`409`), `/retry` rejects `uploaded`/`ready`/exhausted-attempts (`409`), `/reprocess` rejects `uploaded`/`failed` (`409`).

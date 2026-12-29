@@ -25,7 +25,7 @@
 | Phase 2 | Text Cleaning & Normalization | **Completed & unit-tested (`155/155` backend tests, `2026-12-28`)** — [phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) | Phase 1 |
 | Phase 3 | Chunking Strategy & Chunk Metadata | **Completed & unit-tested (`162/162` backend tests, `2026-12-28`)** — [phase-03-chunking.md](phases/phase-03-chunking.md) | Phase 2 |
 | Phase 4 | Gemini Embedding Integration | **Completed, unit-tested (`169/169`) & live-verified (`2026-12-29`)** — [phase-04-embeddings.md](phases/phase-04-embeddings.md) | Phase 3 + `GEMINI_API_KEY` |
-| Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | Not started | Live DB verified + `M-2` recommended + Phase 4 |
+| Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | **Completed & live DB verified (`2026-12-29`)** — [phase-05-pgvector.md](phases/phase-05-pgvector.md) | Live DB verified + Phase 4 |
 | Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | Not started | Phases 1–5 |
 | Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | Not started | Phase 6 |
 | Phase 8 | Composite-FK Chat History, Citations & Frontend Wiring | Not started | Phase 7 + label confirmation |
@@ -68,15 +68,11 @@
 - **DB/API:** None.
 - **Docs:** [phase-04-embeddings.md](phases/phase-04-embeddings.md), `ADR-004` marked **Accepted & Live-Verified**.
 
-### Phase 5 — PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns)
+### Phase 5 — PostgreSQL + `pgvector` Schema *(Completed & Live-Verified `2026-12-29`)*
 - **Objective:** Additive, reversible migration enabling `pgvector`, adding lease/generation columns on `public.documents`, and creating `public.document_chunks` with composite ownership FK + B-tree index (**NO HNSW index yet**).
-- **Tasks:** Write `supabase/migrations/<ts>_create_pgvector_document_chunks.sql`:
-  - `CREATE EXTENSION IF NOT EXISTS vector;`
-  - `ALTER TABLE public.documents`: add `UNIQUE (user_id, id)` + nullable `active_ingestion_id`, `processing_attempt_id`, `processing_started_at`, `processing_heartbeat_at`, `processing_attempts DEFAULT 0`, `last_processing_error`, `page_count`, `chunk_count`, `embedding_model`, `embedding_dimensions`, `processed_at`.
-  - `CREATE TABLE public.document_chunks`: composite FK `(user_id, document_id) -> documents(user_id, id) ON DELETE CASCADE`, `ingestion_id uuid NOT NULL`, `UNIQUE (document_id, ingestion_id, chunk_index)`, `embedding vector(1536)`, `ENABLE ROW LEVEL SECURITY`, B-tree index `(user_id, document_id, ingestion_id)`.
-  - Include rollback SQL note in comment. Apply & verify read-only.
-- **Acceptance:** Cross-user chunk insert rejected by composite FK; staged & live `ingestion_id` rows coexist without unique collision; deleting a document cascades chunks; `vector(1536)` remains HNSW-ready for future migration.
-- **Docs:** `docs/rag/phases/phase-05-pgvector.md`, mark `ADR-005` Accepted.
+- **Implemented:** [20261229125500_create_pgvector_document_chunks.sql](../../supabase/migrations/20261229125500_create_pgvector_document_chunks.sql) (includes rollback reference block).
+- **Verified (live DB, rolled-back test tx — zero fake rows left):** `vector 0.8.2` installed, RLS enabled (`0` policies), `7/7` checks passed (cross-user composite FK `23503`, staged/live coexistence, duplicate `23505`, page range `23514`, vector dim `22000`, exact cosine excludes staged & orders, cascade delete clears chunks); live counts intact (`users: 7`, `documents: 5`, `document_chunks: 0`).
+- **Docs:** [phase-05-pgvector.md](phases/phase-05-pgvector.md), `ADR-005` marked **Accepted & Live-Verified**.
 
 ### Phase 6 — Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval
 - **Objective:** Implement atomic staging/swap ingestion (`uploaded`, `failed`, and safe `ready` reprocessing), fencing-token heartbeat lease + stale recovery, and parameterized **exact cosine** Top-K retrieval.

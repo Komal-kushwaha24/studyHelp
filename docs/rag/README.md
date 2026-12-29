@@ -1,7 +1,7 @@
 # StudyHelp — Basic RAG Documentation (`docs/rag/`)
 
 **Audit Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Revision:** Critical architecture review (`2026-12-28`)
-**Current Status:** **Phases 1–4 implemented, unit-tested (`169/169`) & Gemini live-verified (`2026-12-29`)** · Phases 5–9 not yet implemented
+**Current Status:** **Phases 1–5 implemented & verified (`2026-12-29`)** · Phases 6–9 not yet implemented
 
 This directory documents the architecture, security threat model, phase-wise implementation roadmap, Architecture Decision Records (ADRs), testing/evaluation strategy, troubleshooting history, and MCA placement interview preparation for StudyHelp's document-grounded RAG pipeline.
 
@@ -19,7 +19,7 @@ This directory documents the architecture, security threat model, phase-wise imp
 | [decisions/ADR-002-text-cleaning.md](decisions/ADR-002-text-cleaning.md) | Custom JS page-aware cleaning | **Accepted (Phase 2)** |
 | [decisions/ADR-003-chunking-strategy.md](decisions/ADR-003-chunking-strategy.md) | Structure-aware recursive chunking (`700` tokens, `100` overlap hypothesis) | **Accepted (Phase 3)** |
 | [decisions/ADR-004-embedding-model.md](decisions/ADR-004-embedding-model.md) | `gemini-embedding-001` via `@google/genai@1.52.0` (`1536` dims) | **Accepted & Live-Verified (Phase 4)** |
-| [decisions/ADR-005-vector-database.md](decisions/ADR-005-vector-database.md) | PostgreSQL + `pgvector`: **exact cosine search first**, HNSW-compatible later | Proposed (revised) |
+| [decisions/ADR-005-vector-database.md](decisions/ADR-005-vector-database.md) | PostgreSQL + `pgvector`: **exact cosine search first**, HNSW-compatible later | **Accepted & Live-Verified (Phase 5)** |
 | [decisions/ADR-006-retrieval-strategy.md](decisions/ADR-006-retrieval-strategy.md) | Exact cosine Top-K (`3–5`) + pre-filtering + `active_ingestion_id` + threshold | Proposed (revised) |
 | [decisions/ADR-007-llm-generation.md](decisions/ADR-007-llm-generation.md) | Grounded Gemini generation, delimiter limits, uncertainty communication | Proposed (revised) |
 | [decisions/ADR-008-chat-history-and-citations.md](decisions/ADR-008-chat-history-and-citations.md) | Composite-FK chat history + **citation provenance vs answer faithfulness** | Proposed (revised) |
@@ -36,8 +36,9 @@ This directory documents the architecture, security threat model, phase-wise imp
 - [phases/phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) — **Done (`155/155` at end of Phase 2)**
 - [phases/phase-03-chunking.md](phases/phase-03-chunking.md) — **Done (`162/162` at end of Phase 3)**
 - [phases/phase-04-embeddings.md](phases/phase-04-embeddings.md) — **Done & live-verified (`169/169` backend tests)**
+- [phases/phase-05-pgvector.md](phases/phase-05-pgvector.md) — **Done & live DB verified (`7/7` rolled-back checks)**
 
-`phase-05-pgvector.md` through `phase-09-testing-and-evaluation.md` will be written after each phase is implemented and verified.
+`phase-06-retrieval.md` through `phase-09-testing-and-evaluation.md` will be written after each phase is implemented and verified.
 
 ## Related Existing Repo Docs
 - [../architecture.md](../architecture.md) · [../setup.md](../setup.md) · [../authentication/README.md](../authentication/README.md) · [../pdf-management/README.md](../pdf-management/README.md) · [../study-sessions/01-study-sessions-api.md](../study-sessions/01-study-sessions-api.md) · [../troubleshooting.md](../troubleshooting.md) · [../interview-preparation.md](../interview-preparation.md)

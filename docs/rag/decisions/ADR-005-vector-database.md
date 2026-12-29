@@ -1,8 +1,8 @@
 # ADR-005: Vector Database & Indexing Strategy (`pgvector`, Exact Search First → HNSW Later)
 
-- **Status:** Proposed — **Revised (`2026-12-28`)** (Pending live DB check re-confirming `vector 0.8.2` + Phase 0 Sign-off)
+- **Status:** **Accepted & Live-Verified (`2026-12-29`, implemented in Phase 5)**
 - **What Changed from Initial Draft:** Removed the premature requirement to create an HNSW index inside Phase 5. Initial Phase 5 uses **exact cosine similarity search** with a composite B-tree pre-filter index `(user_id, document_id, ingestion_id)` while keeping `vector(1536)` **100% HNSW-ready** for a future additive index migration once benchmarked.
-- **Context:** StudyHelp already runs Supabase PostgreSQL via `pg@8.23.1` with TLS (`prod-ca-2021.crt`), `withTransaction()`, and cascading FKs. An earlier read-only audit (`2026-12-19`) showed `vector 0.8.2` available (not yet installed) and role `postgres` with `rolbypassrls: true`. *Must be re-verified once live DB connects.*
+- **Context:** StudyHelp already runs Supabase PostgreSQL via `pg@8.23.1` with TLS (`prod-ca-2021.crt`), `withTransaction()`, and cascading FKs. Live audit (`2026-12-29`) verified `vector 0.8.2` is **already installed** and the connected role `postgres` has `rolbypassrls: true`.
 - **Problem:** Store `1536`-dim embeddings, chunk metadata, and ownership keys with ACID consistency, strict multi-user isolation, and fast retrieval — without paying unnecessary ANN index overhead at small per-document scale.
 - **Options Considered:**
   1. **Supabase PostgreSQL + `pgvector` with exact cosine scan first (B-tree `(user_id, document_id, ingestion_id)`):** 100% exact recall, zero ANN build/RAM/write overhead, no filtered-HNSW starvation, and *expected* (unbenchmarked hypothesis) low-milliseconds latency per single PDF (`~20–500` chunks).
@@ -13,7 +13,7 @@
 - **Advantages:** Simplest ops, fastest inserts during ingestion/reprocessing, exact recall, predictable query plans, clean benchmark baseline.
 - **Disadvantages:** Linear scan `O(N)` over the filtered candidate set; if a future query searches across tens of thousands of chunks without narrow document filters, latency will climb linearly.
 - **Trade-offs:** Deferring HNSW trades away peak performance at huge cross-document scale (which does not exist yet!) for lower RAM/write cost and 100% recall at StudyHelp's actual per-document scale.
-- **Consequences:** Column uses `vector(1536)` (safely below pgvector's `2,000`-dim standard HNSW cap). Benchmark exact vs HNSW in Phase 9 (`EXPLAIN ANALYZE`, `p50`/`p95`, recall vs exact, index size, build time). RLS remains enabled (0 policies) for PostgREST defense, while `WHERE user_id = $1` + composite FKs enforce runtime isolation.
+- **Consequences:** Column uses `vector(1536)` (safely below pgvector's `2,000`-dim standard HNSW cap). Migration `20261229125500_create_pgvector_document_chunks.sql` is applied and live-verified (`7/7` rolled-back constraint, coexistence, cascade, and exact cosine checks passed; `document_chunks: 0` live rows, `documents: 5` untouched). Benchmark exact vs HNSW in Phase 9 (`EXPLAIN ANALYZE`, `p50`/`p95`, recall vs exact, index size, build time). RLS remains enabled (0 policies) for PostgREST defense, while `WHERE user_id = $1` + composite FKs enforce runtime isolation.
 - **Conditions That Could Justify Adding HNSW (or Moving Beyond `pgvector`):**
   - Add **HNSW** when filtered candidate pools grow large (e.g., multi-PDF/global search across tens of thousands of chunks) **and** measured exact `p95` exceeds target budget (e.g., `50–100 ms`), with `>= 95%` benchmarked recall vs exact.
   - Move to **dedicated vector DB** only at tens of millions of chunks or heavy concurrent QPS starving relational Postgres CPU/RAM.
