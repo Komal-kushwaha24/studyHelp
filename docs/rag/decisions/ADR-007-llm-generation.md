@@ -1,6 +1,6 @@
 # ADR-007: LLM Generation, Grounding Limits & Prompt-Injection Defense
 
-- **Status:** Proposed — **Revised (`2026-12-28`)** (Pending Phase 0 Sign-off + `GEMINI_API_KEY`)
+- **Status:** **Accepted & Live-Verified (`2026-12-29`, implemented in Phase 7)**
 - **What Changed from Initial Draft:** Explicitly removed any implication that XML delimiters completely stop prompt injection or that RAG eliminates hallucinations. Separated **system instruction role** from retrieved data, documented **uncertainty communication**, and linked the full threat model in [security.md](../security.md).
 - **Context:** `@google/genai@1.52.0` is installed in `backend/`. Uploaded PDFs are **untrusted input** whose text is transmitted over HTTPS to Google's external Gemini API.
 - **Problem:** Generate clear academic explanations grounded in retrieved chunks, reduce (not pretend to eliminate) hallucinations and prompt-injection risks, communicate uncertainty honestly, and protect cost/latency.
@@ -17,5 +17,5 @@
   - **Does NOT eliminate hallucinations:** Even with real retrieved chunks, an LLM can subtly extrapolate or misstate a detail (hence separate faithfulness evaluation in Phase 9!).
   - **Privacy trade-off:** Extracted PDF text leaves Supabase to Google Gemini API.
 - **Trade-offs:** Slightly stricter abstention and explicit uncertainty phrasing traded for higher academic trustworthiness.
-- **Consequences:** System prompt instructs MissT to (a) treat PDF text strictly as reference data, (b) state uncertainty clearly when evidence is partial or missing, and (c) cite only `[C1]..[Ck]`. **Live Model Check (`2026-12-29`):** `gemini-2.5-flash` and `gemini-2.5-flash-lite` returned `404` (`"no longer available to new users"`). Verified working models on this API key include `gemini-flash-latest` (new default in `backend/src/config/rag.js`), `gemini-flash-lite-latest`, `gemini-3-flash-preview`, and `gemini-3.1-flash-lite`. Re-confirm generation response quality with `generateContent` when implementing Phase 7.
+- **Consequences:** System prompt instructs MissT to (a) treat PDF text strictly as reference data, (b) state uncertainty clearly when evidence is partial or missing, and (c) cite only `[C1]..[Ck]`. **Live Model Check (`2026-12-29`):** `gemini-2.5-flash` / `gemini-2.5-flash-lite` returned `404`; `gemini-flash-latest` hit transient `503` overload during generation smoke testing; `gemini-flash-lite-latest` responded in `12.89s`; **`gemini-3-flash-preview` responded in `2.73s`** and is set as `DEFAULT_LLM_MODEL` (configurable via `GEMINI_LLM_MODEL`). Live smoke test confirmed grounded `[C1]` answer (resisting `HACKED [C99]` injection) and honest `INSUFFICIENT_CONTEXT:` refusal on an off-syllabus question.
 - **Conditions That Could Justify Changing This Decision:** Complex math derivation failures (selective model upgrade), strict zero-egress privacy requirements (local/self-hosted model), or latency UX needs (SSE streaming).

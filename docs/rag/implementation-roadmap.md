@@ -27,7 +27,7 @@
 | Phase 4 | Gemini Embedding Integration | **Completed, unit-tested (`169/169`) & live-verified (`2026-12-29`)** — [phase-04-embeddings.md](phases/phase-04-embeddings.md) | Phase 3 + `GEMINI_API_KEY` |
 | Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | **Completed & live DB verified (`2026-12-29`)** — [phase-05-pgvector.md](phases/phase-05-pgvector.md) | Live DB verified + Phase 4 |
 | Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | **Completed (`176/176` tests + `8/8` live DB checks, `2026-12-29`)** — [phase-06-retrieval.md](phases/phase-06-retrieval.md) | Phases 1–5 |
-| Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | Not started | Phase 6 |
+| Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | **Completed & live-verified (`181/181` tests, `2026-12-29`)** — [phase-07-generation.md](phases/phase-07-generation.md) | Phase 6 |
 | Phase 8 | Composite-FK Chat History, Citations & Frontend Wiring | Not started | Phase 7 + label confirmation |
 | Phase 9 | Integration Tests, Exact-vs-HNSW Benchmark, Faithfulness & Security Eval | Not started | Phase 8 |
 
@@ -79,10 +79,10 @@
 - **Verified:** `backend npm test` passed **`176 / 176`** (`0` fail, `5.51s`); live rolled-back PostgreSQL integration check passed **`8 / 8`** (atomic claim, heartbeat fencing, `FOR SHARE` zombie block, commit swap, live isolation during reprocess, failed reprocess preserves live chunks, idempotent stale recovery, safe orphan cleanup; `document_chunks: 0` live).
 - **Docs:** [phase-06-retrieval.md](phases/phase-06-retrieval.md), `ADR-006` & `ADR-009` marked **Accepted & Live-DB Verified**.
 
-### Phase 7 — Grounded Context Builder, Generation & Citation Provenance Validator
-- **Objective:** Assemble bounded context safely (prompt-injection blast-radius controls + `<document_context>` + separate `systemInstruction`), generate grounded answers via Gemini, handle uncertainty/abstention, and validate **citation provenance** (clearly separated from answer faithfulness).
-- **Tasks:** Extend `gemini.provider.js` (`generateGroundedAnswer`); add `promptBuilder.service.js`, `citation.service.js` (ID + metadata + `1 <= pageStart <= pageEnd <= page_count` checks), `rag.service.js`; unit tests (empty retrieval skips LLM, unknown `[C99]` dropped, prompt-injection text treated as data, Gemini timeout/5xx safe errors).
-- **Docs:** `docs/rag/phases/phase-07-generation.md`, mark `ADR-007` Accepted.
+### Phase 7 — Grounded Context Builder, Generation & Citation Provenance Validator *(Completed & Live-Verified `2026-12-29`)*
+- **Implemented:** Extended [rag.js](../../backend/src/config/rag.js), [.env.example](../../.env.example), and [gemini.provider.js](../../backend/src/providers/gemini.provider.js) (`generateGroundedAnswer`, zero tools, `DEFAULT_LLM_MODEL = 'gemini-3-flash-preview'`); added [promptBuilder.service.js](../../backend/src/services/rag/promptBuilder.service.js), [citation.service.js](../../backend/src/services/rag/citation.service.js), [rag.service.js](../../backend/src/services/rag/rag.service.js), and `5` tests in [rag-generation.test.js](../../backend/test/rag-generation.test.js).
+- **Verified:** `backend npm test` passed **`181 / 181`** (`0` fail); live `gemini-3-flash-preview` smoke test passed grounded `[C1]` citation, resisted embedded `HACKED [C99]` prompt injection (`hasHacked: false`, `dropped: []`), and refused off-syllabus Olympics question (`insufficient: true`).
+- **Docs:** [phase-07-generation.md](phases/phase-07-generation.md), `ADR-007` marked **Accepted & Live-Verified**.
 
 ### Phase 8 — Composite-FK Chat History, Citations & Frontend Wiring
 - **Objective:** Persist conversations & messages with composite ownership FKs, expose `/api/tutor/*`, and connect existing `MissTAIPanel` + `SourceCitations` + `PdfViewer` status/retry/reprocess controls without redesigning theme.

@@ -371,10 +371,60 @@ export function createGeminiProvider({
     return Number(response?.totalTokens ?? 0);
   }
 
+  /**
+   * Generate a grounded answer via Gemini with explicit `systemInstruction`
+   * separation, conservative temperature, request timeout, and zero tools
+   * (blast-radius containment: the model has no DB, secret, or network access).
+   */
+  async function generateGroundedAnswer({
+    systemInstruction,
+    contents,
+    model = llmModel,
+    temperature = 0.2,
+    maxOutputTokens = 1024,
+    timeoutMs = embeddingTimeoutMs,
+  }) {
+    if (typeof systemInstruction !== "string" || systemInstruction.trim() === "") {
+      throw new TypeError("systemInstruction must be a non-empty string.");
+    }
+    if (!Array.isArray(contents) || contents.length === 0) {
+      throw new TypeError("contents must be a non-empty array.");
+    }
+
+    const client = getClient();
+    const response = await withRetry("Gemini answer generation request", () =>
+      client.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          temperature,
+          maxOutputTokens,
+          abortSignal: AbortSignal.timeout(timeoutMs),
+        },
+      }),
+    );
+
+    const text = typeof response?.text === "string" ? response.text.trim() : "";
+    if (!text) {
+      throw new GeminiApiError("Gemini returned an empty response.", {
+        code: "GEMINI_EMPTY_RESPONSE",
+        statusCode: 502,
+        retryable: false,
+      });
+    }
+
+    return {
+      text,
+      model,
+    };
+  }
+
   return {
     embedDocuments,
     embedQuery,
     countTokens,
+    generateGroundedAnswer,
     embeddingModel,
     embeddingDimensions,
     llmModel,

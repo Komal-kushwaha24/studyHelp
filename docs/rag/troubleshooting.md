@@ -47,7 +47,12 @@ Only real, verified findings are recorded here — strictly separated into **Exi
 ### RAG-AUDIT-005: `gemini-2.5-flash` & `gemini-2.5-flash-lite` returned `404` for new users
 - **Status:** **Resolved (`2026-12-29`)**
 - **Error Message:** `{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users..."}}`
-- **Fix:** Switched `DEFAULT_LLM_MODEL` in `backend/src/config/rag.js` and `.env.example` to `gemini-flash-latest` (verified live along with `gemini-3-flash-preview`, `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`), and defaulted `countTokens()` in `gemini.provider.js` to `gemini-embedding-001`.
+- **Fix:** Switched `DEFAULT_LLM_MODEL` to `gemini-flash-latest` in Phase 4, then updated to `gemini-3-flash-preview` in Phase 7 after `gemini-flash-latest` returned transient HTTP `503` (see `RAG-AUDIT-006`). `countTokens()` defaults to `gemini-embedding-001`.
+
+### RAG-AUDIT-006: `gemini-flash-latest` returned transient HTTP `503` during Phase 7 smoke test
+- **Status:** **Mitigated (`2026-12-29`)**
+- **Observation:** `gemini-flash-latest` hit `statusCode: 503` (retried cleanly by `withRetry`, safe `GeminiApiError` thrown); `gemini-flash-lite-latest` replied in `12.89s`; `gemini-3-flash-preview` replied in `2.73s`.
+- **Fix:** Set `DEFAULT_LLM_MODEL = "gemini-3-flash-preview"` in `backend/src/config/rag.js` and `.env.example` (remains overridable via `GEMINI_LLM_MODEL`).
 
 ### RAG-AUDIT-004: Assistant visible label (`MissT Tutor` vs `MissT AI`) & `workspace-api.js` stale path
 - **Status:** Open (confirm before Phase 8 UI wiring)

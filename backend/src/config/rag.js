@@ -11,7 +11,7 @@ export const DEFAULT_EMBEDDING_BATCH_SIZE = 16;
 export const DEFAULT_EMBEDDING_TIMEOUT_MS = 30_000;
 export const DEFAULT_EMBEDDING_MAX_RETRIES = 3;
 export const DEFAULT_EMBEDDING_BASE_DELAY_MS = 500;
-export const DEFAULT_LLM_MODEL = "gemini-flash-latest";
+export const DEFAULT_LLM_MODEL = "gemini-3-flash-preview";
 
 export const DEFAULT_MAX_CONCURRENT_INGESTIONS = 2;
 export const DEFAULT_MAX_PROCESSING_ATTEMPTS = 3;
@@ -24,6 +24,13 @@ export const DEFAULT_RAG_TOP_K = 4;
 // Left at 0 (no cutoff) intentionally until Phase 9 sweeps real textbook
 // questions to calibrate an evidence-backed similarity threshold.
 export const DEFAULT_RAG_MIN_SIMILARITY = 0;
+
+export const DEFAULT_LLM_TEMPERATURE = 0.2;
+export const DEFAULT_LLM_MAX_OUTPUT_TOKENS = 1024;
+export const DEFAULT_LLM_TIMEOUT_MS = 30_000;
+export const DEFAULT_RAG_MAX_CONTEXT_TOKENS = 3200;
+export const DEFAULT_RAG_MAX_HISTORY_TURNS = 6;
+export const DEFAULT_CITATION_EXCERPT_MAX_CHARS = 240;
 
 /**
  * Parse a positive integer environment variable safely, falling back to the
@@ -170,10 +177,37 @@ export function resolveRetrievalConfig(env = process.env) {
   };
 }
 
+/**
+ * Build grounded Gemini generation and context-budget settings.
+ */
+export function resolveGenerationConfig(env = process.env) {
+  return {
+    temperature: parseUnitFloat(env.RAG_LLM_TEMPERATURE, DEFAULT_LLM_TEMPERATURE),
+    maxOutputTokens: parsePositiveInt(
+      env.RAG_LLM_MAX_OUTPUT_TOKENS,
+      DEFAULT_LLM_MAX_OUTPUT_TOKENS,
+    ),
+    timeoutMs: parsePositiveInt(env.RAG_LLM_TIMEOUT_MS, DEFAULT_LLM_TIMEOUT_MS),
+    maxContextTokens: parsePositiveInt(
+      env.RAG_MAX_CONTEXT_TOKENS,
+      DEFAULT_RAG_MAX_CONTEXT_TOKENS,
+    ),
+    maxHistoryTurns: parseNonNegativeInt(
+      env.RAG_MAX_HISTORY_TURNS,
+      DEFAULT_RAG_MAX_HISTORY_TURNS,
+    ),
+    maxExcerptChars: parsePositiveInt(
+      env.RAG_CITATION_EXCERPT_MAX_CHARS,
+      DEFAULT_CITATION_EXCERPT_MAX_CHARS,
+    ),
+  };
+}
+
 export const ragConfig = {
   maxPdfPages: parsePositiveInt(process.env.MAX_PDF_PAGES, DEFAULT_MAX_PDF_PAGES),
   chunking: resolveChunkingConfig(process.env),
   gemini: resolveGeminiConfig(process.env),
   ingestion: resolveIngestionConfig(process.env),
   retrieval: resolveRetrievalConfig(process.env),
+  generation: resolveGenerationConfig(process.env),
 };
