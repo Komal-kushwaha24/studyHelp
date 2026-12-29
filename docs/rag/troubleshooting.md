@@ -44,7 +44,12 @@ Only real, verified findings are recorded here — strictly separated into **Exi
 - **Root Cause:** Not confirmed (Supabase project may be paused or transient network issue). Re-verify `vector 0.8.2` availability and `20261221115000` migration status once active.
 
 ### RAG-AUDIT-003: `GEMINI_API_KEY` empty in `backend/.env`
-- **Status:** Open (required before Phase 4 live smoke test)
+- **Status:** **Resolved (`2026-12-29`)** — key configured in local `backend/.env`; live smoke test passed (`gemini-embedding-001`, `1536` dims).
+
+### RAG-AUDIT-005: `gemini-2.5-flash` & `gemini-2.5-flash-lite` returned `404` for new users
+- **Status:** **Resolved (`2026-12-29`)**
+- **Error Message:** `{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users..."}}`
+- **Fix:** Switched `DEFAULT_LLM_MODEL` in `backend/src/config/rag.js` and `.env.example` to `gemini-flash-latest` (verified live along with `gemini-3-flash-preview`, `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`), and defaulted `countTokens()` in `gemini.provider.js` to `gemini-embedding-001`.
 
 ### RAG-AUDIT-004: Assistant visible label (`MissT Tutor` vs `MissT AI`) & `workspace-api.js` stale path
 - **Status:** Open (confirm before Phase 8 UI wiring)

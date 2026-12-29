@@ -24,7 +24,7 @@
 | Phase 1 | PDF Text Extraction & Page Metadata | **Completed & unit-tested (`148/148` backend tests, `2026-12-28`)** — [phase-01-pdf-extraction.md](phases/phase-01-pdf-extraction.md) | Phase 0 sign-off |
 | Phase 2 | Text Cleaning & Normalization | **Completed & unit-tested (`155/155` backend tests, `2026-12-28`)** — [phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) | Phase 1 |
 | Phase 3 | Chunking Strategy & Chunk Metadata | **Completed & unit-tested (`162/162` backend tests, `2026-12-28`)** — [phase-03-chunking.md](phases/phase-03-chunking.md) | Phase 2 |
-| Phase 4 | Gemini Embedding Integration | Not started | Phase 3 + `GEMINI_API_KEY` |
+| Phase 4 | Gemini Embedding Integration | **Completed, unit-tested (`169/169`) & live-verified (`2026-12-29`)** — [phase-04-embeddings.md](phases/phase-04-embeddings.md) | Phase 3 + `GEMINI_API_KEY` |
 | Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | Not started | Live DB verified + `M-2` recommended + Phase 4 |
 | Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | Not started | Phases 1–5 |
 | Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | Not started | Phase 6 |
@@ -58,19 +58,15 @@
 - **Verified:** `backend npm test` passed **`162 / 162`** (`0` fail, `5.71s`).
 - **Docs:** [phase-03-chunking.md](phases/phase-03-chunking.md), `ADR-003` marked **Accepted**.
 
-### Phase 4 — Gemini Embedding Integration
+### Phase 4 — Gemini Embedding Integration *(Completed & Live-Verified `2026-12-29`)*
 - **Objective:** Wrap `@google/genai@1.52.0` (`ai.models.embedContent`, **not** `batchEmbedContents`) behind `gemini.provider.js` using explicit verified config.
-- **Tasks:** Add `backend/src/providers/gemini.provider.js` (SDK-compatible batching, `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`, timeout via `AbortSignal.timeout`, bounded retry on `429`/`5xx`, runtime dimension & finite-number guard); `.env.example` non-secret defaults; mocked unit tests + conditional live smoke test.
-- **Acceptance criteria:**
-  - [ ] Exact embedding model ID (`gemini-embedding-001` planned) recorded in `config/rag.js` and **verified against live Gemini API** once `GEMINI_API_KEY` is configured *(do NOT claim live verification if key is unavailable)*.
-  - [ ] Supported output dimensionality (`outputDimensionality: 1536` planned) explicitly configured and verified in actual returned vector length.
-  - [ ] Asymmetric task types wired explicitly (`RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for user questions).
-  - [ ] Runtime guard validates `Array.isArray(vec) && vec.length === configuredDimensions && vec.every(Number.isFinite)` before returning.
-  - [ ] SDK-compatible batching via `ai.models.embedContent({ model, contents: [...], config })` (never non-existent `batchEmbedContents`).
-  - [ ] Exact generation model ID (`GEMINI_LLM_MODEL`) verified against the live Gemini API before Phase 7 implementation (never assumed without live check).
-  - [ ] Mocked unit tests verify dimension mismatch, `NaN`/`Infinity`, `400`/`401` fast-fail, `429` backoff, and timeout abort.
+- **Implemented:** Extended [rag.js](../../backend/src/config/rag.js) (`gemini-embedding-001`, `1536`, batch `16`, timeout `30s`, retries `3`, `gemini-flash-latest`) + `.env.example` + [gemini.provider.js](../../backend/src/providers/gemini.provider.js) + `7` tests in [gemini-provider.test.js](../../backend/test/gemini-provider.test.js).
+- **Verified:**
+  - `backend npm test`: **`169 / 169` passed (`0` fail, `5.15s`)**.
+  - Live smoke test: `docDims: [1536, 1536]`, `queryDim: 1536`, `docNorm: 0.6923`, `tokenCount: 10`, `simDeadlock: 0.7487` vs `simBtree: 0.4834`.
+  - Live model check caught `gemini-2.5-flash` `404` for new users → switched default to `gemini-flash-latest` (also verified `gemini-3-flash-preview`, `gemini-3.1-flash-lite`); `countTokens` defaults to `gemini-embedding-001`.
 - **DB/API:** None.
-- **Docs:** `docs/rag/phases/phase-04-embeddings.md`, mark `ADR-004` Accepted.
+- **Docs:** [phase-04-embeddings.md](phases/phase-04-embeddings.md), `ADR-004` marked **Accepted & Live-Verified**.
 
 ### Phase 5 — PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns)
 - **Objective:** Additive, reversible migration enabling `pgvector`, adding lease/generation columns on `public.documents`, and creating `public.document_chunks` with composite ownership FK + B-tree index (**NO HNSW index yet**).

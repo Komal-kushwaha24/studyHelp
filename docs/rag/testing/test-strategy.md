@@ -1,9 +1,10 @@
 # StudyHelp RAG — Test Strategy
 
-**Executed Baseline (`2026-12-28`, after Phase 3):**
-- `cd backend && npm test`: **EXECUTED — `162 / 162` passed (`0` fail, `5.71s`)** *(140 existing + 8 Phase 1 + 7 Phase 2 + 7 Phase 3).*
+**Executed Baseline (`2026-12-29`, after Phase 4):**
+- `cd backend && npm test`: **EXECUTED — `169 / 169` passed (`0` fail, `5.15s`)** *(140 existing + 8 Phase 1 + 7 Phase 2 + 7 Phase 3 + 7 Phase 4).*
+- Live Gemini smoke test (`geminiProvider`): **EXECUTED (`2026-12-29`)** — `gemini-embedding-001` `1536` dims, `RETRIEVAL_DOCUMENT` batching + `title`, `RETRIEVAL_QUERY`, `countTokens`, `docNorm: 0.6923`, `simDeadlock: 0.7487` vs `simBtree: 0.4834`.
 - `cd frontend && npm run lint`: **EXECUTED (`2026-12-28` audit) — exit `0`, `0` errors, `0` warnings** *(unchanged)*.
-- **Phases 4–9 tests below:** **PLANNED — NOT EXECUTED YET**.
+- **Phases 5–9 tests below:** **PLANNED — NOT EXECUTED YET**.
 
 Never mix planned tests with executed results. Mark `[x]` only after running the command and recording the real pass/fail count.
 
@@ -20,10 +21,10 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 - [x] *Executed (`2026-12-28`, `text-cleaning.test.js`):* Repeated header/footer removed on `>= 4`-page PDF without stripping body matches, headings (`Theorem 1..4`), math symbols, `x -\ny`, `Self-\nAttention`, or code indentation; skipped on `1–3`-page PDFs; empty page entries keep original `pageNumber`; custom frequency & invalid-input check pass.
 - [x] *Executed (`2026-12-28`, `chunking.test.js`):* Packs paragraphs within `targetTokens`, monotonic `chunkIndex`, zero empty chunks, blank page skipping without shifting `pageStart`/`pageEnd`, sentence/word-aligned overlap incl. oversized paragraphs (zero duplicate trailing chunk), heading propagation, hard char fallback on unbroken strings, tiny/empty PDF handling, invalid bounds & env config check.
 
-### 2. Embeddings & Provider Resilience (Phase 4, Mocked Unit + Optional Live Smoke)
-- [ ] *Planned:* **Batch embedding & Gemini config:** calls `ai.models.embedContent({ contents: [...] })` (never non-existent `batchEmbedContents`); live check confirms exact embedding model ID, `outputDimensionality: 1536`, `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY`, and active generation model ID once `GEMINI_API_KEY` is configured *(not claimed until executed live)*.
-- [ ] *Planned:* Wrong dimension or `NaN`/`Infinity` vector rejected before DB insert.
-- [ ] *Planned:* `429` / `5xx` retries with bounded backoff; `400` / `401` fails fast; timeout aborts cleanly.
+### 2. Embeddings & Provider Resilience (Phase 4, Unit + Live Smoke Verified)
+- [x] *Executed (`2026-12-29`, `gemini-provider.test.js` + live smoke):* Batch embedding calls `ai.models.embedContent({ contents: [...] })` (never non-existent `batchEmbedContents`); live check verified `gemini-embedding-001`, `outputDimensionality: 1536`, `RETRIEVAL_DOCUMENT` + `title`, `RETRIEVAL_QUERY`, `countTokens` (`10`), and active Flash model IDs (`gemini-flash-latest`, `gemini-3-flash-preview`, `gemini-3.1-flash-lite`; `gemini-2.5-flash` returned `404`).
+- [x] *Executed (`2026-12-29`):* Wrong length, `NaN`, `Infinity`, zero-norm, and batch count mismatch rejected cleanly.
+- [x] *Executed (`2026-12-29`):* `429` / `503` retries with exponential backoff + jitter; `401` fails fast without leaking API key; `TimeoutError` maps to `504` / `GEMINI_TIMEOUT`; missing key throws `GeminiConfigError`.
 
 ### 3. Database Ownership & Composite FKs (Phases 5 & 8, DB Integration)
 - [ ] *Planned:* Inserting `document_chunks` with `(userB, docA)` rejected by composite FK.
