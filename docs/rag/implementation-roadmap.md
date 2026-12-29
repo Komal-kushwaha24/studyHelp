@@ -23,7 +23,7 @@
 | Phase 0 | Audit, Architecture Revision & Sign-off | **Docs revised & approved to start Phase 1** *(Phase 4/5 still need `GEMINI_API_KEY` + live DB)* | — |
 | Phase 1 | PDF Text Extraction & Page Metadata | **Completed & unit-tested (`148/148` backend tests, `2026-12-28`)** — [phase-01-pdf-extraction.md](phases/phase-01-pdf-extraction.md) | Phase 0 sign-off |
 | Phase 2 | Text Cleaning & Normalization | **Completed & unit-tested (`155/155` backend tests, `2026-12-28`)** — [phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) | Phase 1 |
-| Phase 3 | Chunking Strategy & Chunk Metadata | Not started | Phase 2 |
+| Phase 3 | Chunking Strategy & Chunk Metadata | **Completed & unit-tested (`162/162` backend tests, `2026-12-28`)** — [phase-03-chunking.md](phases/phase-03-chunking.md) | Phase 2 |
 | Phase 4 | Gemini Embedding Integration | Not started | Phase 3 + `GEMINI_API_KEY` |
 | Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | Not started | Live DB verified + `M-2` recommended + Phase 4 |
 | Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | Not started | Phases 1–5 |
@@ -51,12 +51,12 @@
 - **Verified:** `backend npm test` passed **`155 / 155`** (`0` fail, `4.93s`).
 - **Docs:** [phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md), `ADR-002` marked **Accepted**.
 
-### Phase 3 — Chunking Strategy & Chunk Metadata
+### Phase 3 — Chunking Strategy & Chunk Metadata *(Completed `2026-12-28`)*
 - **Objective:** Structure-aware recursive splitting (`600–800` tokens target, `80–120` overlap starting hypothesis) with `pageStart`, `pageEnd`, `chunkIndex`, `tokenCount`, optional `sectionHeading`.
-- **Tasks:** Add `backend/src/services/rag/chunking.service.js` + `backend/src/config/rag.js` constants; unit tests covering overlap, cross-page spans, tiny/huge inputs, zero empty chunks.
+- **Implemented:** [rag.js](../../backend/src/config/rag.js) (`700`/`100`/`4` defaults + safe env parsing) + [chunking.service.js](../../backend/src/services/rag/chunking.service.js) (recursive boundary splitter, heading propagation, word/sentence-aligned overlap, hard char fallback, no duplicate trailing overlap) + `7` tests in [chunking.test.js](../../backend/test/chunking.test.js).
 - **DB/API:** None.
-- **Acceptance:** Deterministic chunks, valid page spans, zero lost boundary characters.
-- **Docs:** `docs/rag/phases/phase-03-chunking.md`, mark `ADR-003` Accepted.
+- **Verified:** `backend npm test` passed **`162 / 162`** (`0` fail, `5.71s`).
+- **Docs:** [phase-03-chunking.md](phases/phase-03-chunking.md), `ADR-003` marked **Accepted**.
 
 ### Phase 4 — Gemini Embedding Integration
 - **Objective:** Wrap `@google/genai@1.52.0` (`ai.models.embedContent`, **not** `batchEmbedContents`) behind `gemini.provider.js` using explicit verified config.

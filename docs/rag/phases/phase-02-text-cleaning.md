@@ -57,6 +57,18 @@ Notice what stayed safe:
 
 ---
 
+## Why custom deterministic JS cleaning (and not the alternatives)
+
+| Option | Pros | Cons | Why chosen / skipped |
+| --- | --- | --- | --- |
+| **Custom deterministic JS cleaner (chosen)** | Free (\$0 API cost), runs in milliseconds, 100% repeatable and easy to unit test, keeps academic notation safe. | Simple rules can miss unusual multi-line or changing headers. | Gives clean text safely with zero cost or hallucination risk. |
+| **Skip cleaning (pass raw PDF text)** | Zero code to maintain, zero chance of deleting real words. | Broken words (`algo-\nrithm`) hurt matching and repeated headers waste chunk tokens. | Skipped because basic PDF noise hurts search quality and wastes tokens. |
+| **Use an LLM to clean every page** | Can fix messy layouts and tables well. | Slow, expensive on whole textbooks, and can accidentally rewrite or hallucinate academic text. | Skipped — cleaning text should be predictable and free, never guessed. |
+
+**Key trade-off:** We keep rules **conservative** — leaving a little harmless noise behind is much safer than writing aggressive regexes that delete formulas, code, or headings like `Theorem 1`.
+
+---
+
 ## How it works step by step
 
 File: [textCleaning.service.js](../../../backend/src/services/rag/textCleaning.service.js)

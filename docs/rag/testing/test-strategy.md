@@ -1,9 +1,9 @@
 # StudyHelp RAG — Test Strategy
 
-**Executed Baseline (`2026-12-28`, after Phase 2):**
-- `cd backend && npm test`: **EXECUTED — `155 / 155` passed (`0` fail, `4.93s`)** *(140 existing + 8 Phase 1 + 7 Phase 2).*
+**Executed Baseline (`2026-12-28`, after Phase 3):**
+- `cd backend && npm test`: **EXECUTED — `162 / 162` passed (`0` fail, `5.71s`)** *(140 existing + 8 Phase 1 + 7 Phase 2 + 7 Phase 3).*
 - `cd frontend && npm run lint`: **EXECUTED (`2026-12-28` audit) — exit `0`, `0` errors, `0` warnings** *(unchanged)*.
-- **Phases 3–9 tests below:** **PLANNED — NOT EXECUTED YET**.
+- **Phases 4–9 tests below:** **PLANNED — NOT EXECUTED YET**.
 
 Never mix planned tests with executed results. Mark `[x]` only after running the command and recording the real pass/fail count.
 
@@ -18,7 +18,7 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 - [x] *Executed (`2026-12-28`):* Oversized PDF (`> maxBytes` / `> maxPages`) fails with `PdfLimitError` before text extraction, and `pdf.destroy()` runs in `finally`.
 - [x] *Executed (`2026-12-28`):* Page-array length mismatch rejected; corrupt metadata tolerated; `storage.provider.js` downloads `Blob` → `Buffer` and rejects blank path / propagates safe `statusCode`.
 - [x] *Executed (`2026-12-28`, `text-cleaning.test.js`):* Repeated header/footer removed on `>= 4`-page PDF without stripping body matches, headings (`Theorem 1..4`), math symbols, `x -\ny`, `Self-\nAttention`, or code indentation; skipped on `1–3`-page PDFs; empty page entries keep original `pageNumber`; custom frequency & invalid-input check pass.
-- [ ] *Planned (Phase 3):* Chunking keeps overlap continuity, cross-page `pageStart`/`pageEnd`, zero empty chunks, monotonic `chunkIndex`.
+- [x] *Executed (`2026-12-28`, `chunking.test.js`):* Packs paragraphs within `targetTokens`, monotonic `chunkIndex`, zero empty chunks, blank page skipping without shifting `pageStart`/`pageEnd`, sentence/word-aligned overlap incl. oversized paragraphs (zero duplicate trailing chunk), heading propagation, hard char fallback on unbroken strings, tiny/empty PDF handling, invalid bounds & env config check.
 
 ### 2. Embeddings & Provider Resilience (Phase 4, Mocked Unit + Optional Live Smoke)
 - [ ] *Planned:* **Batch embedding & Gemini config:** calls `ai.models.embedContent({ contents: [...] })` (never non-existent `batchEmbedContents`); live check confirms exact embedding model ID, `outputDimensionality: 1536`, `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY`, and active generation model ID once `GEMINI_API_KEY` is configured *(not claimed until executed live)*.

@@ -1,7 +1,7 @@
 # StudyHelp — Basic RAG Documentation (`docs/rag/`)
 
 **Audit Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Revision:** Critical architecture review (`2026-12-28`)
-**Current Status:** **Phases 1–2 implemented & unit-tested (`155/155` backend tests, `2026-12-28`)** · Phases 3–9 not yet implemented
+**Current Status:** **Phases 1–3 implemented & unit-tested (`162/162` backend tests, `2026-12-28`)** · Phases 4–9 not yet implemented
 
 This directory documents the architecture, security threat model, phase-wise implementation roadmap, Architecture Decision Records (ADRs), testing/evaluation strategy, troubleshooting history, and MCA placement interview preparation for StudyHelp's document-grounded RAG pipeline.
 
@@ -17,7 +17,7 @@ This directory documents the architecture, security threat model, phase-wise imp
 | [implementation-roadmap.md](implementation-roadmap.md) | Phase 1–9 dependency-aware RAG roadmap (Phase 0 sign-off) with separated non-RAG maintenance recommendations | Revised & ready for review |
 | [decisions/ADR-001-pdf-extraction.md](decisions/ADR-001-pdf-extraction.md) | `unpdf@3.1.0` vs `pdfjs-dist` vs `pdf-parse` | **Accepted (Phase 1)** |
 | [decisions/ADR-002-text-cleaning.md](decisions/ADR-002-text-cleaning.md) | Custom JS page-aware cleaning | **Accepted (Phase 2)** |
-| [decisions/ADR-003-chunking-strategy.md](decisions/ADR-003-chunking-strategy.md) | Structure-aware recursive chunking (`600–800` tokens, `80–120` overlap hypothesis) | Proposed |
+| [decisions/ADR-003-chunking-strategy.md](decisions/ADR-003-chunking-strategy.md) | Structure-aware recursive chunking (`700` tokens, `100` overlap hypothesis) | **Accepted (Phase 3)** |
 | [decisions/ADR-004-embedding-model.md](decisions/ADR-004-embedding-model.md) | `gemini-embedding-001` via `@google/genai@1.52.0` (`1536` dims) | Proposed |
 | [decisions/ADR-005-vector-database.md](decisions/ADR-005-vector-database.md) | PostgreSQL + `pgvector`: **exact cosine search first**, HNSW-compatible later | Proposed (revised) |
 | [decisions/ADR-006-retrieval-strategy.md](decisions/ADR-006-retrieval-strategy.md) | Exact cosine Top-K (`3–5`) + pre-filtering + `active_ingestion_id` + threshold | Proposed (revised) |
@@ -33,9 +33,10 @@ This directory documents the architecture, security threat model, phase-wise imp
 ## Phase Completion Docs (`phases/`)
 
 - [phases/phase-01-pdf-extraction.md](phases/phase-01-pdf-extraction.md) — **Done (`148/148` at end of Phase 1)**
-- [phases/phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) — **Done (`155/155` backend tests)**
+- [phases/phase-02-text-cleaning.md](phases/phase-02-text-cleaning.md) — **Done (`155/155` at end of Phase 2)**
+- [phases/phase-03-chunking.md](phases/phase-03-chunking.md) — **Done (`162/162` backend tests)**
 
-`phase-03-chunking.md` through `phase-09-testing-and-evaluation.md` will be written after each phase is implemented and verified.
+`phase-04-embeddings.md` through `phase-09-testing-and-evaluation.md` will be written after each phase is implemented and verified.
 
 ## Related Existing Repo Docs
 - [../architecture.md](../architecture.md) · [../setup.md](../setup.md) · [../authentication/README.md](../authentication/README.md) · [../pdf-management/README.md](../pdf-management/README.md) · [../study-sessions/01-study-sessions-api.md](../study-sessions/01-study-sessions-api.md) · [../troubleshooting.md](../troubleshooting.md) · [../interview-preparation.md](../interview-preparation.md)
