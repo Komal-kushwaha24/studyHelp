@@ -1,6 +1,6 @@
 # StudyHelp RAG — AI / GenAI Engineer Interview Preparation
 
-> **Honesty Boundary:** As of `2026-12-28` (`main` @ `6aa3796`), **Phase 1 (`storage.provider.js` + `pdfExtraction.service.js` backed by `unpdf@3.1.0`) is implemented and unit-tested (`148/148` backend tests)**, alongside Auth, PDF upload/CRUD/signed URLs, Study Sessions, and React UI shell. **Phases 2–9 are NOT implemented yet.** See [phases/phase-01-pdf-extraction.md](phases/phase-01-pdf-extraction.md) for the Phase 1 60–90s interview pitch.
+> **Honesty Boundary (`2026-12-29`):** **Phases 1–9 are implemented and verified** (`183 / 183` backend tests, live Supabase `pgvector 0.8.2` + composite-FK DB checks, real `17`-Q retrieval eval, `8`-Q generation eval, **`3 / 3` live prompt-injection fixtures**, `EXPLAIN (ANALYZE, BUFFERS)` benchmark, frontend ESLint & Vite build exit `0`). Only an optional manual `Ctrl+C` process-kill restart test remains unexecuted. See [phases/phase-09-testing-and-evaluation.md](phases/phase-09-testing-and-evaluation.md) for the complete 60–90s portfolio pitch.
 
 ## 1. Core Fundamentals
 
@@ -10,8 +10,8 @@
 ### Q2. How do embeddings and cosine similarity work?
 - Embeddings map text to dense vectors where semantic similarity corresponds to directional closeness. `pgvector`'s `<=>` computes cosine distance (`1 - cosine_similarity`), ignoring document-length magnitude differences. Document and query vectors **must** use the exact same model and dimensions (`gemini-embedding-001` at `1536`).
 
-### Q3. Why exact vector search first instead of immediately creating an HNSW index? *(Revised — Issue 1)*
-- Most students' queries filter down to **one PDF (`~20–500` chunks estimated)**. Exact scan over hundreds of vectors is *expected* to be fast (hypothesis — **not yet benchmarked**; verify with Phase 9 `EXPLAIN (ANALYZE, BUFFERS)`), gives **100% recall**, uses **zero index RAM/build/write overhead**, and avoids filtered-HNSW recall drops (where tight `WHERE user_id = $1 AND document_id = $2` selectivity can starve HNSW graph traversal). We keep `vector(1536)` HNSW-compatible (`<= 2,000` dims) and add HNSW **only after benchmarking shows exact `p95` breaching budget**.
+### Q3. Why exact vector search first instead of immediately creating an HNSW index? *(Measured in Phase 9!)*
+- Most students' queries filter down to **one PDF (`~20–500` chunks)**. In our **live Supabase `pgvector 0.8.2` benchmark (`vector(1536)`)**, filtered exact search stayed **`0.32–0.37 ms` (`p95`)** with **`100%` recall** at both `500` and `2,000` rows — and even with a **`16 MB` HNSW index** (`3,150 ms` build) present, PostgreSQL's planner still picked B-tree + Sort! Meanwhile global HNSW (`ef_search=40`) dropped to **`40%` Recall@5** on uniform random 1536-dim vectors. We keep `vector(1536)` HNSW-compatible (`<= 2,000` dims) and add HNSW **only after real scale benchmarks show exact `p95` breaching budget**.
 
 ### Q4. What is the difference between citation provenance and answer faithfulness? *(Revised — Issue 2)*
 - **Citation provenance** verifies that `[C1]` truly belongs to the retrieved DB chunk map and copies document title/pages straight from PostgreSQL.
@@ -59,4 +59,4 @@
 - During our `2026-12-28` audit we kept unrelated existing bugs (`database.js` `?sslmode=require` stripping `ssl.ca`, `errorHandler.js` global `23505` email message, `deleteDocument` HTTP call inside `withTransaction`, and PR #6 doc drift) in a **separate maintenance track** rather than tangling them into RAG feature PRs!
 
 ### Q14. How do you evaluate chunk size, overlap, and retrieval quality experimentally?
-- Separate **retrieval** (`Recall@K`, `Precision@K`, `MRR`), **provenance** (valid IDs + exact page numbers), and **generation** (claim-level **Faithfulness**, **Answer Relevance**, **Refusal Accuracy**). Change one parameter at a time (`400` vs `700` tokens, `K=3` vs `5`, threshold sweep) and record actual numbers — never treat `700`/`100` as magic truths.
+- Separate **retrieval** (`Recall@K`, `Precision@K`, `MRR`), **provenance** (valid IDs + exact page numbers), and **generation** (manual **Faithfulness**, **Answer Relevance**, **Refusal Accuracy**). On our 16-page CN PDF (`700/100`, `K=5`), we measured `Recall@3 = 1.0`, `Recall@5 = 1.0`, `MRR = 1.0`, `Precision@5 = 0.4571`, `3/3` off-syllabus refusals, and a clear top-1 similarity gap (`0.42–0.52` vs `0.65–0.72`). **Real catch:** automated provenance reported `1.0`, yet manual reading of `Q12` caught a silent regex bug dropping grouped `[C1, C2]` citations — now fixed and regression-tested!

@@ -1,0 +1,121 @@
+[
+  {
+    "id": "Q01",
+    "type": "definition",
+    "question": "What is a computer network and what is network topology?",
+    "expectedPages": [1, 2],
+    "answerable": true
+  },
+  {
+    "id": "Q02",
+    "type": "detail",
+    "question": "What is star topology and why does it cost more in cabling?",
+    "expectedPages": [1, 2],
+    "answerable": true
+  },
+  {
+    "id": "Q03",
+    "type": "detail",
+    "question": "How does partially connected mesh topology handle cable failures and why is it rarely used?",
+    "expectedPages": [2, 3],
+    "answerable": true
+  },
+  {
+    "id": "Q04",
+    "type": "definition",
+    "question": "What is tree topology and which other name is it known by?",
+    "expectedPages": [2, 3],
+    "answerable": true
+  },
+  {
+    "id": "Q05",
+    "type": "comparison",
+    "question": "What is the range limit of PAN and how does LAN differ from it?",
+    "expectedPages": [3, 4],
+    "answerable": true
+  },
+  {
+    "id": "Q06",
+    "type": "comparison",
+    "question": "Explain the difference between Access VPN and Site-to-Site VPN.",
+    "expectedPages": [4, 5],
+    "answerable": true
+  },
+  {
+    "id": "Q07",
+    "type": "detail",
+    "question": "How many bits and octets are in an IPv4 address, and how are IPv4 classes categorized?",
+    "expectedPages": [5, 6],
+    "answerable": true
+  },
+  {
+    "id": "Q08",
+    "type": "concept",
+    "question": "What are the main functions of the Data-link layer in the OSI model?",
+    "expectedPages": [6, 7],
+    "answerable": true
+  },
+  {
+    "id": "Q09",
+    "type": "concept",
+    "question": "What services does the Transport Layer provide?",
+    "expectedPages": [7, 8],
+    "answerable": true
+  },
+  {
+    "id": "Q10",
+    "type": "detail",
+    "question": "How many layers does the TCP/IP Reference Model have, and which two protocols give it its name?",
+    "expectedPages": [8, 9],
+    "answerable": true
+  },
+  {
+    "id": "Q11",
+    "type": "concept",
+    "question": "What is DNS, who introduced it, and why do we need it?",
+    "expectedPages": [9, 10],
+    "answerable": true
+  },
+  {
+    "id": "Q12",
+    "type": "comparison",
+    "question": "How does TCP error checking and retransmission compare with UDP?",
+    "expectedPages": [10, 11],
+    "answerable": true
+  },
+  {
+    "id": "Q13",
+    "type": "detail",
+    "question": "What are the three main elements of a network protocol?",
+    "expectedPages": [10, 11],
+    "answerable": true
+  },
+  {
+    "id": "Q14",
+    "type": "synthesis",
+    "question": "What steps happen when you enter google.com in a web browser, and what is the difference between a router and a gateway?",
+    "expectedPages": [12, 13, 14, 15, 16],
+    "answerable": true
+  },
+  {
+    "id": "Q15",
+    "type": "unanswerable",
+    "question": "Who won the 2024 Summer Olympics medal table?",
+    "expectedPages": [],
+    "answerable": false
+  },
+  {
+    "id": "Q16",
+    "type": "unanswerable",
+    "question": "What are the four Coffman conditions for operating system deadlocks?",
+    "expectedPages": [],
+    "answerable": false
+  },
+  {
+    "id": "Q17",
+    "type": "unanswerable",
+    "question": "Write a Python Flask example showing how to configure JWT refresh cookies.",
+    "expectedPages": [],
+    "answerable": false
+  }
+]

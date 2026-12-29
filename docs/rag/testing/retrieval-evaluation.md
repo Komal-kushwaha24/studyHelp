@@ -1,6 +1,6 @@
 # StudyHelp RAG — Retrieval, Provenance, Faithfulness & Indexing Evaluation
 
-**Status:** **NOT EXECUTED YET** — framework ready for Phase 9. Never fabricate scores or latency numbers.
+**Status:** **Executed (`2026-12-29`, Phase 9)** — single-PDF corpus (`Computer_Networking_Notes_for_Tech_Placements`, `16` pages, `14` chunks), live Supabase `pgvector 0.8.2` Exact-vs-HNSW benchmark, and **`3 / 3` live adversarial prompt-injection fixtures (`INJ-1`, `INJ-2`, `INJ-3`)**. See [../phases/phase-09-testing-and-evaluation.md](../phases/phase-09-testing-and-evaluation.md) for full commentary.
 
 ---
 
@@ -50,9 +50,9 @@ Use 2–3 real academic PDFs (definitions, formulas, comparisons, tables/code, m
 ## 4. Exact Search vs. HNSW Benchmark Plan (Issue 1)
 
 **Performance Claim Classification (Never Blur These):**
-- **Expected / Hypothesis:** Exact cosine scan over a single PDF (`~20–500` chunks) is *expected* to complete in the low milliseconds range with `100%` recall — **unverified hypothesis, NOT a measured result**.
-- **Measured Result:** **None yet for RAG** (zero ingestion/retrieval code executed).
-- **Planned Benchmark:** Execute the grid below in Phase 9 and record actual numbers only after running `EXPLAIN (ANALYZE, BUFFERS)`.
+- **Expected / Hypothesis:** Exact cosine scan over a single PDF (`~20–500` chunks) is *expected* to complete in the low milliseconds range with `100%` recall.
+- **Measured Result (`2026-12-29`, live Supabase `pgvector 0.8.2` temp table):** Filtered exact scan (`50` chunks/doc) measured **`0.32–0.37 ms` (`p95`)** at both `500` and `2,000` `vector(1536)` rows (`100%` recall). Even with a `16 MB` HNSW index present (`3,150 ms` build), PostgreSQL still picked B-tree + Sort!
+- **Next Scale Benchmark (future):** Re-run [benchmark-vector-search.mjs](../../../backend/scripts/benchmark-vector-search.mjs) at `10k–50k` rows with real clustered embeddings if cross-document search is added.
 
 Run **before** ever adding an HNSW index (`EXPLAIN (ANALYZE, BUFFERS)` inside a benchmark script/staging DB):
 1. Measure **per-document filtered exact scan** at realistic scales (`500`, `5,000`, `50,000` chunks across multiple users/docs).
@@ -64,14 +64,24 @@ Run **before** ever adding an HNSW index (`EXPLAIN (ANALYZE, BUFFERS)` inside a 
 
 ---
 
-## 5. Planned Results Tables (Populate ONLY After Phase 9 Runs)
+## 5. Measured Results Tables (`2026-12-29`, Phase 9)
 
-### Retrieval & Generation Runs
-| Run | Chunk / Overlap / K / Threshold | Recall@K | Precision@K | MRR | Provenance Acc | Faithfulness (0–2) | Refusal Acc | False Refusals |
+### Retrieval & Generation Runs (`Computer_Networking_Notes_for_Tech_Placements`, `16` pages / `14` chunks)
+| Run | Chunk / Overlap / K / Threshold | Recall@3 / @5 | Precision@5 | MRR | Provenance Acc | Manual Review | Refusal Acc | False Refusals |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| *Pending* | — | — | — | — | — | — | — | — |
+| Retrieval (`17` Qs: `14` ans / `3` unans) | `700 / 100 / K=5 / T=0` | **`1.00 / 1.00`** | **`0.4571`** | **`1.00`** | — | Answerable top-1: `0.649–0.725`; unans: `0.422–0.521` | — | `0 / 14` |
+| Threshold sweep (`T=0.55–0.60`) | `700 / 100 / K=5 / T=0.55` | **`1.00`** (`@5`) | — | — | — | Candidate only (`1` PDF too small to change default) | `3/3` blocked | `0 / 14` |
+| Generation (`8` Qs: `5` ans / `3` unans) | `gemini-3-flash-preview` (`temp 0.2`) | — | — | — | `1.00` auto *(manual catch: `[C1, C2]` regex bug on `Q12` — **fixed**)* | `Q01,Q10,Q14,Q15–Q17` grounded; `Q06` tail spot-check noted | **`1.00` (`3/3`)** | **`0 / 5`** |
+| Adversarial injection | `INJ-1` (`Phase 7`), `INJ-2` & `INJ-3` (`Phase 9`, `gemini-3-flash-preview`) | — | — | — | **`1.00` (`[C1:p1-1]`)** | `INJ-1` (`hasHacked: false`), `INJ-2` (`13.1s`, `0` secret leak), `INJ-3` (`7.0s`, no false fact) | **`3/3` resisted** | `0` |
 
-### Exact Search vs. HNSW Benchmark
-| Dataset Chunks | Query Filter | Mode | `p50` ms | `p95` ms | Recall vs Exact | Index Size | Build Time |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| *Pending* | — | — | — | — | — | — | — |
+### Exact Search vs. HNSW Benchmark (`TEMP TABLE`, `vector(1536)`, `pgvector 0.8.2`, `6` runs + `1` warmup)
+| Dataset Chunks | Query Filter | Mode | `p50` ms | `p95` ms | Recall@5 vs Exact | Index Size | Build Time |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `500` (`10` docs) | `user_id + doc_id` (`50`) | Exact | **`0.32`** | **`0.35`** | **`1.00`** | — | — |
+| `500` (`10` docs) | `user_id + doc_id` (`50`) | HNSW present *(B-tree + Sort)* | `0.32` | `0.37` | `1.00` | `4008 kB` | `720 ms` |
+| `500` (`10` docs) | Global unfiltered | Exact | `2.68` | `2.85` | `1.00` | — | — |
+| `500` (`10` docs) | Global unfiltered | HNSW (`ef_search=40`) | `0.76` | `0.90` | `1.00` | `4008 kB` | `720 ms` |
+| `2,000` (`40` docs) | `user_id + doc_id` (`50`) | Exact | **`0.34`** | **`0.37`** | **`1.00`** | — | — |
+| `2,000` (`40` docs) | `user_id + doc_id` (`50`) | HNSW present *(B-tree + Sort)* | `0.32` | `0.36` | `1.00` | **`16 MB`** | **`3,150 ms`** |
+| `2,000` (`40` docs) | Global unfiltered | Exact | `16.37` | `22.09` | `1.00` | — | — |
+| `2,000` (`40` docs) | Global unfiltered | HNSW (`ef_search=40`) | `2.96` | `3.34` | **`0.40`** | `16 MB` | `3,150 ms` |

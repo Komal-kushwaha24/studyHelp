@@ -124,6 +124,20 @@ test("validateAndFormatCitations enforces provenance, strips fabricated [C99], f
 
   assert.equal(buildSafeExcerpt("hello   world", 50), "hello world");
   assert.match(buildSafeExcerpt("word ".repeat(80), 40), /\.\.\.$/);
+
+  // Multi-citation grouped brackets like `[C1, C2]` (caught in Phase 9 eval Q12).
+  assert.deepEqual(extractCitationIds("Compare [C1, C2] and [C3, c1, C5]."), ["C1", "C2", "C3", "C5"]);
+  const grouped = validateAndFormatCitations({
+    answerText: "TCP checks errors [C1, C99] and acknowledges packets [C2, C1].",
+    chunkMap: new Map([
+      ["C1", { ...makeChunk({ chunkId: "id-1", pageStart: 10, pageEnd: 11 }), citationId: "C1" }],
+      ["C2", { ...makeChunk({ chunkId: "id-2", pageStart: 9, pageEnd: 10 }), citationId: "C2" }],
+    ]),
+    pageCount: 16,
+  });
+  assert.deepEqual(grouped.sources.map((s) => s.citationId), ["C1", "C2"]);
+  assert.deepEqual(grouped.droppedCitationIds, ["C99"]);
+  assert.equal(grouped.answer, "TCP checks errors [C1] and acknowledges packets [C2, C1].");
 });
 
 test("ragService skips Gemini completely when retrieval returns zero chunks", async () => {

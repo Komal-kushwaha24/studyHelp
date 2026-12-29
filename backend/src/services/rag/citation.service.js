@@ -1,10 +1,12 @@
 import { INSUFFICIENT_CONTEXT_PREFIX } from "./promptBuilder.service.js";
 
-const CITATION_TOKEN_REGEX = /\[C(\d+)\]/gi;
+// Matches both single `[C1]` and grouped `[C1, C2]` / `[C3, C5]` citations.
+const CITATION_GROUP_REGEX = /\[((?:C\d+\s*,\s*)*C\d+)\]/gi;
+const CITATION_ID_REGEX = /C(\d+)/gi;
 
 /**
  * Extract unique normalized citation labels (`C1`, `C2`, ...) from model output
- * in order of first appearance.
+ * in order of first appearance. Supports grouped citations such as `[C1, C2]`.
  */
 export function extractCitationIds(text) {
   if (typeof text !== "string" || text.length === 0) {
@@ -13,11 +15,13 @@ export function extractCitationIds(text) {
 
   const seen = new Set();
   const ids = [];
-  for (const match of text.matchAll(CITATION_TOKEN_REGEX)) {
-    const normalized = `C${match[1]}`;
-    if (!seen.has(normalized)) {
-      seen.add(normalized);
-      ids.push(normalized);
+  for (const groupMatch of text.matchAll(CITATION_GROUP_REGEX)) {
+    for (const idMatch of groupMatch[1].matchAll(CITATION_ID_REGEX)) {
+      const normalized = `C${idMatch[1]}`;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        ids.push(normalized);
+      }
     }
   }
   return ids;
@@ -114,14 +118,18 @@ export function validateAndFormatCitations({
     });
   }
 
-  // Strip fabricated/invalid bracketed citation tokens so students never see
-  // dangling fake markers inside the rendered answer.
+  // Strip fabricated/invalid citation IDs (preserving valid siblings inside `[C1, C99]`).
   let cleanAnswer = raw;
   if (droppedSet.size > 0) {
     cleanAnswer = raw
-      .replace(CITATION_TOKEN_REGEX, (fullMatch, digits) =>
-        droppedSet.has(`C${digits}`) ? "" : fullMatch,
-      )
+      .replace(CITATION_GROUP_REGEX, (_fullMatch, inner) => {
+        const kept = [];
+        for (const idMatch of inner.matchAll(CITATION_ID_REGEX)) {
+          const normalized = `C${idMatch[1]}`;
+          if (!droppedSet.has(normalized)) kept.push(normalized);
+        }
+        return kept.length > 0 ? `[${kept.join(", ")}]` : "";
+      })
       .replace(/[ \t]{2,}/g, " ")
       .replace(/\s+([.,;:!?])/g, "$1")
       .trim();

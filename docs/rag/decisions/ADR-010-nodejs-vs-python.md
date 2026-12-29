@@ -1,6 +1,6 @@
 # ADR-010: Node.js (ES Modules) vs Python Microservice for Initial RAG
 
-- **Status:** Proposed (Pending Phase 0 Sign-off)
+- **Status:** **Accepted (`2026-12-29`, implemented across Phases 1–9 in pure Node.js ES modules)**
 - **Context:** Most online RAG tutorials use Python (`LangChain` / `FastAPI`), leading teams to spin up a second Python backend even when their app is already built in Node.js + Express (`backend/`), React/Vite (`frontend/`), and `@google/genai@1.52.0`.
 - **Problem:** Decide whether to implement StudyHelp's initial Basic RAG pipeline inside the existing Node.js + Express ES-module backend or introduce a separate Python microservice.
 - **Options Considered:**

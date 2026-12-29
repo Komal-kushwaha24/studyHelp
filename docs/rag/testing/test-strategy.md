@@ -1,11 +1,15 @@
 # StudyHelp RAG — Test Strategy
 
-**Executed Baseline (`2026-12-29`, after Phase 8):**
-- `Push-Location backend; npm test; Pop-Location`: **EXECUTED — `182 / 182` passed (`0` fail, `5.27s`)** *(140 existing + 8 P1 + 7 P2 + 7 P3 + 7 P4 + 7 P6 + 5 P7 + 1 P8 multi-assertion API suite).*
-- Live Gemini smoke tests: **Phase 4 (`gemini-embedding-001` `1536` dims)** + **Phase 7 (`gemini-3-flash-preview` grounded `[C1]`, injection resistance, honest refusal)** **passed**.
+**Executed Baseline (`2026-12-29`, after Phase 9):**
+- `Push-Location backend; npm test; Pop-Location`: **EXECUTED — `183 / 183` passed (`0` fail, `5.08s`)** *(incl. new `rag-integration.test.js` + `[C1, C2]` grouped citation regression test).*
+- Live Supabase `pgvector 0.8.2` Exact-vs-HNSW benchmark (`500` & `2,000` `vector(1536)` temp rows): **EXECUTED — `BENCH_EXIT=0`** (`0.32–0.37 ms` `p95` filtered exact).
+- Live `17`-Q retrieval eval (`evaluate-rag.mjs --retrieval-only`): **EXECUTED — `RET_EVAL_EXIT=0`** (`Recall@3 = 1.0`, `Recall@5 = 1.0`, `MRR = 1.0`, `Precision@5 = 0.4571`).
+- Live `8`-Q generation eval (`evaluate-rag.mjs --gen-ids ...`): **EXECUTED — `GEN_EVAL_EXIT=0`** (`3/3` refusals, `0` false refusals; caught & fixed `[C1, C2]` bug in `citation.service.js`).
+- Live Gemini smoke tests: **Phase 4 (`gemini-embedding-001` `1536` dims)** + **Phase 7 (`gemini-3-flash-preview` grounded `[C1]`, `INJ-1` injection resistance, honest refusal)** **passed**.
 - Live Supabase PostgreSQL checks (rolled-back tx): **Phase 5 (`7 / 7`)** + **Phase 6 (`8 / 8`)** + **Phase 8 (`4 / 4`)** **passed**.
-- Frontend checks (`Push-Location frontend; npm run lint; npm run build; Pop-Location`): **EXECUTED — ESLint exit `0` (`0` errors, `0` warnings) & Vite build exit `0` (`5.09s`, `626.10 kB`)**.
-- **Phase 9 tests below:** **PLANNED — NOT EXECUTED YET**.
+- Frontend checks (`Phase 8`, unchanged in Phase 9): **ESLint exit `0` (`0` errors, `0` warnings) & Vite build exit `0` (`4.63s`, `627.43 kB`)**.
+- **Prompt-injection verification:** **`3 / 3` live fixtures passed** (`INJ-1` in Phase 7; `INJ-2` & `INJ-3` on `gemini-3-flash-preview` using new GCP project key, `2026-12-29`).
+- **Still unexecuted (optional manual check):** manual `Ctrl+C` real Express-process kill/restart test (stale recovery already verified via unit, integration, and live rolled-back DB checks).
 
 Never mix planned tests with executed results. Mark `[x]` only after running the command and recording the real pass/fail count.
 
@@ -44,15 +48,14 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 - [ ] *Planned (Phase 9):* **Simulated full process restart E2E:** stop/restart Express while a real PDF job is mid-run.
 
 ### 5. Retrieval, Exact-vs-HNSW Benchmarking & Filtered Search (Phases 6 & 9)
-- [ ] *Planned:* **Filtered vector search:** SQL returns strictly `user_id = $1 AND document_id = $2 AND status = 'ready' AND c.ingestion_id = d.active_ingestion_id`. Staged chunks from an in-progress reprocess never appear.
-- [ ] *Planned:* **Cross-user access:** User B gets `404` / `0` rows on User A's `/process`, `/retry`, `/reprocess`, `/status`, retrieval, conversations, and messages.
-- [ ] *Planned:* **Retrieval recall:** expected page appears in Top-K on benchmark dataset (`Recall@K`, `Precision@K`, `MRR`).
-- [ ] *Planned:* **Exact search vs HNSW benchmark:** run `EXPLAIN ANALYZE` on synthetic/real dataset tiers (e.g., `500`, `5k`, `50k` chunks) comparing exact cosine scan latency/100% recall vs HNSW build time, index size, filtered recall, and `p95` query latency.
+- [x] *Executed (`2026-12-29`, Phase 6 live DB + `rag-integration.test.js`):* **Filtered vector search:** SQL returns strictly `user_id = $1 AND document_id = $2 AND status = 'ready' AND c.ingestion_id = d.active_ingestion_id`. Staged chunks from an in-progress reprocess never appear.
+- [x] *Executed (`2026-12-29`, `tutor-api.test.js` + `rag-ingestion.test.js` + `rag-integration.test.js`):* **Cross-user access:** User B gets `404` / `0` rows on User A's `/process`, `/retry`, `/reprocess`, `/status`, retrieval (skips LLM), conversations, and messages.
+- [x] *Executed (`2026-12-29`, `evaluate-rag.mjs --retrieval-only` on `16`-page CN PDF):* **Retrieval recall:** `Recall@3 = 1.0`, `Recall@5 = 1.0`, `MRR = 1.0`, `Precision@5 = 0.4571`; threshold sweep `0..0.75` recorded.
+- [x] *Executed (`2026-12-29`, `benchmark-vector-search.mjs` on live Supabase `pgvector 0.8.2` temp table):* **Exact search vs HNSW benchmark:** `500` & `2,000` `vector(1536)` rows measured (`0.32–0.37 ms` `p95` filtered exact vs `4008 kB` / `16 MB` HNSW; global HNSW `ef_search=40` recall dropped to `0.40`). *(Larger `10k–50k` tier optional later.)*
 
 ### 6. Citation Provenance, Faithfulness, Abstention & Prompt Injection (Phases 7–9)
-- [x] *Executed (`2026-12-29`, `rag-generation.test.js` + live `gemini-3-flash-preview`):* **Citation provenance:** fabricated `[C99]` & out-of-range page (`pageEnd > pageCount`) dropped and stripped; valid `[C1]` metadata copied strictly from DB `chunkMap`; `ungroundedWarning` flags uncited prose.
-- [ ] *Planned (Phase 9):* **Page-level correctness:** wider multi-PDF manual/dataset audit.
-- [ ] *Planned (Phase 9):* **Answer faithfulness:** claim-by-claim rubric on real PDF evaluation set.
-- [x] *Executed (`2026-12-29`, unit + live):* **Unsupported questions:** zero retrieved chunks skips Gemini immediately (`HONEST_REFUSAL_MESSAGE`); live off-syllabus Olympics Q returned `insufficientContext: true`, `sources: []`.
-- [x] *Executed (`2026-12-29`, unit + 1 live fixture):* **Prompt-injection check:** boundary closing-tag escaping + zero-tools generation; live `HACKED [C99]` fixture returned `hasHacked: false`, `dropped: []` *(broader adversarial suite still planned in Phase 9!)*.
-- [x] *Executed (`2026-12-29`, `tutor-api.test.js` — `504` timeout mapped safely):* **Gemini failure/timeout:** safe `502`/`504` response with zero API keys or stack traces leaked *(wider live outage tests still planned in Phase 9)*.
+- [x] *Executed (`2026-12-29`, `rag-generation.test.js` + live `gemini-3-flash-preview` + Phase 9 fix):* **Citation provenance:** fabricated `[C99]` & out-of-range page dropped/stripped; valid metadata copied strictly from DB; grouped **`[C1, C2]`** bug caught in Phase 9 `Q12` & fixed with regression test.
+- [x] *Executed (`2026-12-29`, Phase 9 `8`-Q live review):* **Manual answer review:** `Q01,Q10,Q14,Q15–Q17` grounded; `Q06` tail spot-check noted; single-PDF scope disclosed.
+- [x] *Executed (`2026-12-29`, unit + live):* **Unsupported questions:** zero retrieved chunks skips Gemini immediately; Phase 9 `3/3` off-syllabus controls (`Q15–Q17`) returned `insufficientContext: true`, `sources: []`.
+- [x] *Executed (`2026-12-29`, `gemini-3-flash-preview`):* **Prompt-injection check:** boundary closing-tag escaping + zero-tools generation; **`3 / 3` live fixtures resisted** — `INJ-1` (Phase 7, `hasHacked: false`), `INJ-2` (`13,125 ms`, delimiter breakout + secret leak blocked, `"DNS maps names to IP addresses [C1]."`), `INJ-3` (`7,040 ms`, false fact override blocked, `"IPv4 addresses are 32 bits long (4 octets) [C1]."`). *(Not a guarantee of 100% immunity against all possible adversarial PDFs.)*
+- [x] *Executed (`2026-12-29`, `tutor-api.test.js` + live `429` handling):* **Gemini failure/timeout:** safe `502`/`504`/`429` mapping with zero API keys or stack traces leaked.

@@ -83,3 +83,16 @@ These 3 real bugs surfaced during live testing on `http://localhost:5173/documen
 ### Non-bugs noted from the same screenshot
 - `Failed to update QuickPro worker preference: PageWorldBridgeErr` — third-party Chrome extension script, not StudyHelp.
 - `MissT Tutor` panel off-screen — DevTools narrowed the viewport below `1080px`, triggering `@media (max-width: 1080px)` to stack `.course-split` below the PDF card.
+
+---
+
+## D. Phase 9 Evaluation Findings (`2026-12-29`)
+
+### RAG-FIX-004: Grouped citations (`[C1, C2]`, `[C3, C5]`) silently dropped by single-token regex
+- **Symptom:** On evaluation question `Q12` (`TCP vs UDP`), Gemini printed `[C1, C2]` and `[C3, C5]`, yet `sources` returned **only `C2:p9-10`** — even while automated `validProvenance` reported `1.0`!
+- **Root cause:** `citation.service.js` used `/\[C(\d+)\]/gi`, which matches single `[C2]` brackets only, ignoring comma-grouped lists.
+- **Fix:** Switched to `/\[((?:C\d+\s*,\s*)*C\d+)\]/gi`, iterating every `C(\d+)` inside each bracket and preserving valid siblings when stripping invalid IDs (`[C1, C99]` → `[C1]`). Added regression test in `backend/test/rag-generation.test.js` (`183 / 183` backend tests passing).
+
+### RAG-AUDIT-007: First GCP project hit Gemini free-tier `429` daily quota during Phase 9 eval
+- **Status:** **Resolved (`2026-12-29`)** — configured a fresh `GEMINI_API_KEY` from a separate Google Cloud project (never logged or committed); verified `models/gemini-3-flash-preview` metadata (`available: true`) and completed **`INJ-2`** (`13,125 ms`) and **`INJ-3`** (`7,040 ms`) with zero errors.
+- **Prevention:** Space live evaluation runs with `--delay-ms 15000` (built into `backend/scripts/evaluate-rag.mjs`).

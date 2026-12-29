@@ -1,15 +1,15 @@
 # StudyHelp — RAG Architecture Audit & Revised Design
 
-**Audit Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Revision:** Critical review addressing exact-vs-HNSW, provenance-vs-faithfulness, prompt-injection limits, safe reprocessing, stale-job heartbeat recovery, composite FKs, and separated maintenance items · **RAG Code Status:** **Not implemented**
+**Initial Audit Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Current RAG Status (`2026-12-29`):** **Phases 1–9 Implemented & Verified** (`183 / 183` backend tests, live Supabase `pgvector 0.8.2` + composite FKs, live `17`-Q eval, `3 / 3` live injection fixtures, frontend ESLint & Vite build exit `0`)
 
 ---
 
-## 1. Repository Audit Summary (`2026-12-28`)
+## 1. Repository Audit Summary (Initial `2026-12-28` Baseline → Final `2026-12-29` State)
 
 ### 1.1 Verified Local Facts
 - **Branch:** `main` tracking `origin/main` @ `6aa3796` (PR #6 merged).
 - **Pre-existing unstaged changes (untouched):** `backend/package-lock.json` (`+1` `"peer": true`), `frontend/package-lock.json` (`+10` `"peer": true`).
-- **Runtime & packages:** Node.js `v25.2.1`, npm `11.6.2`; backend has `@google/genai@1.52.0`, `@supabase/supabase-js@2.120.0`, `pg@8.23.1`, `express@^5.0.0`, `multer@2.5.0`, `file-type@22.3.0`, `zod@4.6.7`. **No PDF parser installed yet.**
+- **Runtime & packages:** Node.js `v25.2.1`, npm `11.6.2`; backend has `@google/genai@1.52.0`, `@supabase/supabase-js@2.120.0`, `pg@8.23.1`, `express@^5.0.0`, `multer@2.5.0`, `file-type@22.3.0`, `zod@4.6.7`, and **`unpdf@3.1.0`** *(added in Phase 1)*.
 - **SDK check (`backend/node_modules/@google/genai/dist/genai.d.ts`):** `batchEmbedContents` does **NOT** exist (`hasBatchEmbedContents: false`). Batching uses `ai.models.embedContent({ model, contents: [...], config })`. `ai.models.countTokens(...)` exists.
 - **Verified baseline tests (from `2026-12-28` audit — NOT re-run during docs-only revision):** `backend npm test` passed `140 / 140` (`0` fail); `frontend npm run lint` passed with `0` errors, `0` warnings.
 - **Env key presence (`backend/.env`, values never read):** `GEMINI_API_KEY`, `SMTP_USER`, `SMTP_PASS` are **`EMPTY/PLACEHOLDER`**; all other auth/Supabase/DB keys are `SET`.
@@ -20,13 +20,13 @@
 | Area | Status | Evidence |
 | --- | --- | --- |
 | Auth (JWT, refresh rotation, reuse detection, reset password, delete account) | **Implemented** | `backend/src/routes/auth.routes.js`, PR #3, PR #6 |
-| PDF Upload/List/Get/Rename/Delete/Signed URL (`60s`) | **Implemented** | `controllers/document.controller.js`, `middleware/upload.js`, `config/supabase.js` |
-| Study Sessions many-to-many (`study_sessions` + `study_session_documents`) | **Implemented (live DB apply unverified)** | `20261221115000_create_study_sessions_tables.sql`, `routes/studySession.routes.js` |
-| Frontend `DocumentsProvider`, `StudySessionsProvider`, `PdfViewer`, `MissTAIPanel` UI | **Implemented / UI stub (`L183` echo)** | `frontend/src/components/notewise/*`, `frontend/src/lib/workspace-api.js` |
-| PDF extraction, cleaning, chunking, embeddings, `pgvector`, retrieval, RAG generation, tutor tables | **Not implemented** | Planned in Phases 1–9 |
+| PDF Upload/List/Get/Rename/Delete/Signed URL (`900s`, raised from `60s` in Phase 8 live fix) | **Implemented & verified** | `controllers/document.controller.js`, `middleware/upload.js`, `config/supabase.js` |
+| Study Sessions many-to-many (`study_sessions` + `study_session_documents`) | **Implemented & live DB verified** | `20261221115000_create_study_sessions_tables.sql`, `routes/studySession.routes.js` |
+| Frontend `DocumentsProvider`, `StudySessionsProvider`, `PdfViewer`, `MissTAIPanel` (**`MissT Tutor`**) | **Implemented & wired to `/api/tutor/*` + `/api/documents/*`** | `frontend/src/components/notewise/*`, `frontend/src/lib/tutor-api.js` |
+| PDF extraction (`unpdf@3.1.0`), cleaning, chunking, embeddings (`gemini-embedding-001` `1536`), `pgvector 0.8.2`, exact retrieval, generation (`gemini-3-flash-preview`), composite-FK tutor tables, eval & benchmark | **Implemented & verified (Phases 1–9)** | `docs/rag/phases/phase-01`..`phase-09`, `backend/test/` (`183/183`) |
 
-### 1.3 Open Naming & Status Notes
-- **Assistant visible label:** Repo currently has `MissT Tutor` (`30` hits in workspace/PR #5 docs), `MissT AI` (`45` hits in landing/comments/internal symbols), `MissTea` (`0`). Confirm final visible label before Phase 8 UI wiring (`MissTAIPanel` and `/misst-ai` route stay unchanged either way).
+### 1.3 Naming & Status Decisions (Finalized)
+- **Assistant visible label:** Locked to **`MissT Tutor`** across visible UI (`misst-ai-panel.jsx`, `course-pages.jsx`); internal identifiers (`MissTAIPanel`, `/misst-ai`) kept untouched.
 - **Document status constraint:** Existing `documents_status_valid` enforces `status IN ('uploaded', 'processing', 'ready', 'failed')`. Keep **`'ready'`** (do not introduce `'completed'`).
 - **Existing `workspace-api.js`:** Still lists stale `/api/courses` from pre-PR #6; live API is `/api/study-sessions`.
 
@@ -238,6 +238,7 @@ erDiagram
         text content
         jsonb sources "provenance-verified citations snapshot"
         boolean insufficient_context
+        boolean ungrounded_warning
         timestamptz created_at
     }
 ```
@@ -255,8 +256,8 @@ erDiagram
 ## 6. Indexing & Retrieval Strategy (Issue 1)
 
 - **Phase 5–6 Initial Strategy:** **Exact cosine similarity search** (`1 - (c.embedding <=> $3::vector) AS similarity`) pre-filtered by `WHERE c.user_id = $1 AND c.document_id = $2 AND d.status = 'ready' AND c.ingestion_id = d.active_ingestion_id`, ordered `ASC` by `<=> LIMIT $4` (`RAG_TOP_K`, starting at `4`, range `3–5`).
-- **Why exact first (hypothesis, NOT yet benchmarked):** A single academic PDF typically holds an estimated `20–500` chunks. Exact scan over a few hundred `1536`-dim vectors is *expected* to complete in the low milliseconds range (unverified hypothesis — to be measured via Phase 9 `EXPLAIN (ANALYZE, BUFFERS)`), achieves **100% exact recall**, requires **zero ANN index build/RAM/write overhead**, and avoids filtered-HNSW recall traps (where tight `WHERE` selectivity can starve graph traversal).
-- **Keeping HNSW open:** Column stays `vector(1536)` (safely under pgvector's `2,000`-dim HNSW cap). Benchmark exact vs HNSW via `EXPLAIN ANALYZE` in Phase 9 and add HNSW **only** when candidate pools grow large (e.g., tens of thousands of chunks per filtered query or exact-scan `p95` exceeds target budget, e.g., `50–100 ms`). See [ADR-005](decisions/ADR-005-vector-database.md) and [ADR-006](decisions/ADR-006-retrieval-strategy.md).
+- **Why exact first (measured in Phase 9, `2026-12-29`):** On live Supabase `pgvector 0.8.2` (`TEMP TABLE`, `vector(1536)`, `50` chunks/doc), filtered exact search stayed **`0.32–0.37 ms` (`p95`)** at both `500` and `2,000` rows with **`100%` exact recall** — even with a `16 MB` HNSW index (`3,150 ms` build) present, PostgreSQL still picked B-tree + Sort! Meanwhile global HNSW (`ef_search=40`) dropped to **`40%` Recall@5** on uniform `1536`-dim vectors.
+- **Keeping HNSW open:** Column stays `vector(1536)` (safely under pgvector's `2,000`-dim HNSW cap). Add HNSW **only** when candidate pools grow large and measured exact-scan `p95` exceeds target budget (e.g., `50–100 ms`). See [ADR-005](decisions/ADR-005-vector-database.md) and [ADR-006](decisions/ADR-006-retrieval-strategy.md).
 
 ---
 

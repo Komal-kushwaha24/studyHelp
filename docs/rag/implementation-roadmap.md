@@ -1,6 +1,6 @@
 # StudyHelp — Revised Basic RAG Implementation Roadmap
 
-**Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Status:** **Phases 1–8 Completed & Verified (`2026-12-29`) — Phase 9 Pending**
+**Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Status:** **Phases 1–9 Completed & Verified (`2026-12-29`)**
 
 ## Track A — Existing Backend Maintenance Recommendations (Separate from RAG!)
 
@@ -29,7 +29,7 @@
 | Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | **Completed (`176/176` tests + `8/8` live DB checks, `2026-12-29`)** — [phase-06-retrieval.md](phases/phase-06-retrieval.md) | Phases 1–5 |
 | Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | **Completed & live-verified (`181/181` tests, `2026-12-29`)** — [phase-07-generation.md](phases/phase-07-generation.md) | Phase 6 |
 | Phase 8 | Composite-FK Chat History, Citations & Frontend Wiring | **Completed & live-DB verified (`182/182` backend + `4/4` DB + frontend lint/build, `2026-12-29`)** — [phase-08-chat-and-citations.md](phases/phase-08-chat-and-citations.md) | Phase 7 + `MissT Tutor` confirmed |
-| Phase 9 | Integration Tests, Exact-vs-HNSW Benchmark, Faithfulness & Security Eval | Not started | Phase 8 |
+| Phase 9 | Integration Tests, Exact-vs-HNSW Benchmark, Faithfulness & Security Eval | **Completed (`183/183` backend + real eval + `pgvector` benchmark, `2026-12-29`)** — [phase-09-testing-and-evaluation.md](phases/phase-09-testing-and-evaluation.md) | Phase 8 |
 
 ---
 
@@ -92,8 +92,7 @@
 - **Verified:** Live DB rolled-back checks **`4 / 4`** (`crossUserConvBlocked`, `crossUserMessageBlocked`, `nonArraySourcesBlocked`, `cascadeDeleteDocToChat`, RLS `true`/`0` policies, `0` residual rows); backend `npm test` **`182 / 182`** (`5.27s`); frontend `npm run lint` exit `0` & `npm run build` exit `0` (`5.09s`).
 - **Docs:** [phase-08-chat-and-citations.md](phases/phase-08-chat-and-citations.md), `ADR-008` marked **Accepted & Live-DB Verified**.
 
-### Phase 9 — Integration Testing, Exact-vs-HNSW Benchmark & Evaluation
-- **Objective:** Measure real retrieval quality, **answer faithfulness**, prompt-injection resilience, and exact-vs-HNSW latency/recall on realistic textbook PDFs.
-- **Tasks:** Run `15–30` question eval dataset + unanswerable + prompt-injection fixtures; measure **Recall@K**, **Precision@K**, **MRR**, **Citation Provenance Accuracy**, **Page Accuracy**, **Answer Faithfulness**, **Refusal Accuracy**; sweep `chunkSize`/`overlap`/`topK`/`RAG_MIN_SIMILARITY`; run `EXPLAIN ANALYZE` benchmarking exact search vs temporary/test HNSW index; simulate server-restart stale lease recovery; update `testing/retrieval-evaluation.md`, `troubleshooting.md`, `interview-preparation.md`.
-- **Acceptance:** Actual numbers recorded honestly; zero cross-user leaks; `backend npm test`, `frontend npm run lint`, `frontend npm run build` pass.
-- **Docs:** `docs/rag/phases/phase-09-testing-and-evaluation.md`.
+### Phase 9 — Integration Testing, Exact-vs-HNSW Benchmark & Evaluation *(Completed `2026-12-29`)*
+- **Implemented:** [cn-eval-dataset.json](../../backend/eval/cn-eval-dataset.json) (`17` Qs), [evaluate-rag.mjs](../../backend/scripts/evaluate-rag.mjs), [benchmark-vector-search.mjs](../../backend/scripts/benchmark-vector-search.mjs), [rag-integration.test.js](../../backend/test/rag-integration.test.js); fixed grouped **`[C1, C2]`** citation parser bug in [citation.service.js](../../backend/src/services/rag/citation.service.js) + regression test in [rag-generation.test.js](../../backend/test/rag-generation.test.js).
+- **Verified:** Backend `npm test` **`183 / 183`** (`5.08s`); live `17`-Q retrieval eval (`Recall@3 = 1.0`, `Recall@5 = 1.0`, `MRR = 1.0`, `Precision@5 = 0.4571`, `0.55–0.60` candidate cutoff); live `8`-Q generation eval (`3/3` refusals, `0` false refusals); **`3 / 3` live adversarial prompt-injection fixtures** (`INJ-1` Phase 7 + `INJ-2` `13.1s` & `INJ-3` `7.0s` verified `2026-12-29` on new `GEMINI_API_KEY`); live Supabase `pgvector 0.8.2` benchmark (`0.32–0.37 ms` `p95` filtered exact vs `4008 kB` / `16 MB` HNSW, `0.40` global HNSW recall at `2,000` uniform vectors).
+- **Docs:** [phase-09-testing-and-evaluation.md](phases/phase-09-testing-and-evaluation.md), updated [retrieval-evaluation.md](testing/retrieval-evaluation.md), [test-strategy.md](testing/test-strategy.md), `ADR-005`, `ADR-006`, [interview-preparation.md](interview-preparation.md).
