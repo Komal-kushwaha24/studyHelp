@@ -163,6 +163,30 @@ test("geminiProvider.generateStructuredJson sends JSON mode schema and captures 
 
 test("createQuizGenerationService generates questions from controlled test chunks, maps provenance, and captures telemetry", async () => {
   let tick = 1000;
+  const mockQuestions = [
+    ...Array.from({ length: 7 }, (_, i) => ({
+      questionText: `MCQ ${i + 1}: How does TCP mechanism ${i + 1} handle reliable transport?`,
+      questionType: "mcq",
+      options: [
+        `Sequence numbers and acknowledgements ${i + 1}`,
+        `UDP checksums only ${i + 1}`,
+        `ARP broadcasts ${i + 1}`,
+        `DNS caching ${i + 1}`,
+      ],
+      correctAnswer: `Sequence numbers and acknowledgements ${i + 1}`,
+      explanation: `TCP uses sequence numbers and ACKs to guarantee ordered delivery (${i + 1}).`,
+      sourceChunkId: i % 2 === 0 ? "C1" : "C2",
+    })),
+    ...Array.from({ length: 3 }, (_, j) => ({
+      questionText: `True/False ${j + 1}: TCP adjusts cwnd after timeout (${j + 1}).`,
+      questionType: "true_false",
+      options: ["True", "False"],
+      correctAnswer: j % 2 === 0 ? "False" : "True",
+      explanation: `When RTO expires, TCP retransmits the segment and halves cwnd (${j + 1}).`,
+      sourceChunkId: "C2",
+    })),
+  ];
+
   const service = createQuizGenerationService({
     now: () => {
       tick += 125;
@@ -173,32 +197,7 @@ test("createQuizGenerationService generates questions from controlled test chunk
         return {
           model: "gemini-3-flash-preview",
           usageMetadata: { inputTokens: 320, outputTokens: 540, totalTokens: 860 },
-          text: JSON.stringify({
-            questions: [
-              {
-                questionText: "What does TCP use to ensure reliable delivery?",
-                questionType: "mcq",
-                options: [
-                  "Sequence numbers and acknowledgements",
-                  "UDP checksums only",
-                  "ARP broadcasts",
-                  "DNS caching",
-                ],
-                correctAnswer: "Sequence numbers and acknowledgements",
-                explanation: "TCP uses sequence numbers and ACKs to guarantee ordered delivery.",
-                sourceChunkId: "C1",
-              },
-              {
-                questionText:
-                  "TCP doubles cwnd immediately whenever a retransmission timeout occurs.",
-                questionType: "true_false",
-                options: ["True", "False"],
-                correctAnswer: "False",
-                explanation: "When RTO expires, TCP retransmits the segment and halves cwnd.",
-                sourceChunkId: "C2",
-              },
-            ],
-          }),
+          text: JSON.stringify({ questions: mockQuestions }),
         };
       },
     },
@@ -211,11 +210,11 @@ test("createQuizGenerationService generates questions from controlled test chunk
     difficulty: "medium",
   });
 
-  assert.equal(result.questions.length, 2);
+  assert.equal(result.questions.length, 10);
   assert.equal(result.questions[0].sourceChunkId, "chunk-uuid-1");
   assert.equal(result.questions[0].sourcePageStart, 1);
-  assert.equal(result.questions[1].sourceChunkId, "chunk-uuid-2");
-  assert.equal(result.questions[1].sourcePageStart, 3);
+  assert.equal(result.questions[7].sourceChunkId, "chunk-uuid-2");
+  assert.equal(result.questions[7].sourcePageStart, 3);
   assert.deepEqual(result.telemetry, {
     model: "gemini-3-flash-preview",
     inputTokens: 320,

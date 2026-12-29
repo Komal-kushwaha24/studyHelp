@@ -1,4 +1,8 @@
 import { geminiProvider } from "../../providers/gemini.provider.js";
+import { documentRepository } from "../../repositories/document.repository.js";
+import { quizRepository } from "../../repositories/quiz.repository.js";
+import { validateGeneratedQuizPayload } from "../../validation/quiz.schema.js";
+import { selectRepresentativeChunks } from "./contextSelection.service.js";
 import {
   DEFAULT_QUIZ_DIFFICULTY,
   QUIZ_RESPONSE_JSON_SCHEMA,
@@ -6,30 +10,57 @@ import {
   computeQuestionDistribution,
 } from "./promptConfig.js";
 
+export const DEFAULT_MAX_VALIDATION_RETRIES = 1;
+
 export class QuizGenerationError extends Error {
   constructor(
     message,
-    { code = "QUIZ_GENERATION_FAILED", statusCode = 502 } = {},
+    { code = "QUIZ_GENERATION_FAILED", statusCode = 502, details = [] } = {},
   ) {
     super(message);
     this.name = "QuizGenerationError";
     this.code = code;
     this.statusCode = statusCode;
+    this.details = details;
   }
 }
 
 /**
- * Create the Gemini quiz question generation service.
- * Consumes pre-selected chunks (controlled test chunks in Phase 3; RAG section
- * chunks in Phase 5) and returns structured questions mapped to chunk provenance
- * plus non-fabricated Gemini SDK telemetry.
+ * Sum nullable SDK token counters across attempts without ever fabricating counts
+ * when the provider did not return usage metadata.
+ */
+function accumulateUsage(current, nextUsage) {
+  if (!nextUsage) return current;
+
+  const addNullable = (a, b) => {
+    if (typeof b === "number" && Number.isFinite(b)) {
+      return (typeof a === "number" ? a : 0) + b;
+    }
+    return a;
+  };
+
+  return {
+    inputTokens: addNullable(current.inputTokens, nextUsage.inputTokens),
+    outputTokens: addNullable(current.outputTokens, nextUsage.outputTokens),
+    totalTokens: addNullable(current.totalTokens, nextUsage.totalTokens),
+  };
+}
+
+/**
+ * Create the Gemini quiz question generation service with strict Zod validation
+ * and bounded retries on malformed or structurally invalid LLM outputs.
  */
 export function createQuizGenerationService({
   gemini = geminiProvider,
+  documentRepo = documentRepository,
+  quizRepo = quizRepository,
+  selectContext = selectRepresentativeChunks,
+  maxValidationRetries = DEFAULT_MAX_VALIDATION_RETRIES,
   now = () => Date.now(),
 } = {}) {
   /**
-   * Generate structured MCQ and True/False quiz questions grounded in supplied chunks.
+   * Generate, validate, and normalize structured MCQ and True/False quiz questions
+   * grounded in supplied chunks. Never returns unvalidated or partial output.
    *
    * @param {{
    *   chunks: Array<{
@@ -71,81 +102,185 @@ export function createQuizGenerationService({
     }
 
     const distribution = computeQuestionDistribution(totalQuestions, questionTypes);
-    const prompt = buildQuizGenerationPrompt({
+    const basePrompt = buildQuizGenerationPrompt({
       chunks: nonEmptyChunks,
       totalQuestions,
       distribution,
       difficulty,
     });
 
+    const maxAttempts = 1 + Math.max(0, maxValidationRetries);
+    let cumulativeUsage = {
+      inputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+    };
+    let lastModel = null;
+    let lastFailure = null;
+    let activeContents = basePrompt.contents;
     const startedAt = now();
-    const response = await gemini.generateStructuredJson({
-      systemInstruction: prompt.systemInstruction,
-      contents: prompt.contents,
-      responseJsonSchema: QUIZ_RESPONSE_JSON_SCHEMA,
-      maxOutputTokens,
-    });
-    const latencyMs = Math.max(0, now() - startedAt);
 
-    let parsed;
-    try {
-      parsed = JSON.parse(response.text);
-    } catch {
-      throw new QuizGenerationError("Gemini returned invalid JSON for quiz questions.", {
-        code: "MALFORMED_QUIZ_JSON",
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const response = await gemini.generateStructuredJson({
+        systemInstruction: basePrompt.systemInstruction,
+        contents: activeContents,
+        responseJsonSchema: QUIZ_RESPONSE_JSON_SCHEMA,
+        maxOutputTokens,
+      });
+
+      lastModel = response.model ?? lastModel;
+      cumulativeUsage = accumulateUsage(cumulativeUsage, response.usageMetadata);
+
+      let parsed;
+      try {
+        parsed = JSON.parse(response.text);
+      } catch {
+        lastFailure = {
+          code: "MALFORMED_QUIZ_JSON",
+          message: "Gemini returned invalid JSON for quiz questions.",
+          details: ["Response was not valid JSON."],
+        };
+        if (attempt + 1 < maxAttempts) {
+          activeContents = [
+            ...basePrompt.contents,
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "Your previous response was not valid JSON. Return ONLY valid JSON matching the exact schema.",
+                },
+              ],
+            },
+          ];
+          continue;
+        }
+        break;
+      }
+
+      const validation = validateGeneratedQuizPayload(parsed, {
+        distribution,
+        chunkMap: basePrompt.chunkMap,
+      });
+
+      if (validation.ok) {
+        return {
+          questions: validation.questions,
+          distribution,
+          difficulty,
+          totalQuestions,
+          telemetry: {
+            model: lastModel,
+            inputTokens: cumulativeUsage.inputTokens,
+            outputTokens: cumulativeUsage.outputTokens,
+            totalTokens: cumulativeUsage.totalTokens,
+            latencyMs: Math.max(0, now() - startedAt),
+            retries: attempt,
+          },
+        };
+      }
+
+      lastFailure = {
+        code: "INVALID_QUIZ_OUTPUT",
+        message: "Generated quiz failed validation rules.",
+        details: validation.errors,
+      };
+
+      if (attempt + 1 < maxAttempts) {
+        activeContents = [
+          ...basePrompt.contents,
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Your previous response failed validation:\n- ${validation.errors.slice(0, 6).join("\n- ")}\nRegenerate the complete quiz JSON fixing every issue.`,
+              },
+            ],
+          },
+        ];
+      }
+    }
+
+    throw new QuizGenerationError(
+      lastFailure?.message || "Failed to generate a valid quiz.",
+      {
+        code: lastFailure?.code || "QUIZ_GENERATION_FAILED",
         statusCode: 502,
+        details: lastFailure?.details ?? [],
+      },
+    );
+  }
+
+  /**
+   * Fetch owned `ready` active chunks from PostgreSQL, apply cost-efficient
+   * section-aware context selection within the token budget, and generate
+   * grounded validated questions for the document.
+   *
+   * @param {{
+   *   userId: string,
+   *   documentId: string,
+   *   totalQuestions?: number,
+   *   questionTypes?: string[],
+   *   difficulty?: "easy" | "medium" | "hard",
+   *   maxContextTokens?: number,
+   *   maxOutputTokens?: number,
+   * }} params
+   */
+  async function generateQuizFromDocument({
+    userId,
+    documentId,
+    totalQuestions = 10,
+    questionTypes = ["mcq", "true_false"],
+    difficulty = DEFAULT_QUIZ_DIFFICULTY,
+    maxContextTokens,
+    maxOutputTokens = 8192,
+  }) {
+    const doc = await documentRepo.findDocumentStateById({ documentId, userId });
+    if (!doc) {
+      throw new QuizGenerationError("Document not found.", {
+        code: "DOCUMENT_NOT_FOUND",
+        statusCode: 404,
       });
     }
 
-    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : null;
-    if (!rawQuestions) {
+    if (doc.status !== "ready" || !doc.active_ingestion_id) {
       throw new QuizGenerationError(
-        "Gemini quiz response did not contain a questions array.",
-        { code: "INVALID_QUIZ_SHAPE", statusCode: 502 },
+        "Document must finish processing before generating a quiz.",
+        { code: "DOCUMENT_NOT_READY", statusCode: 409 },
       );
     }
 
-    // Resolve symbolic chunk labels ("C1", "C2", ...) back to real chunk IDs and pages.
-    const questions = rawQuestions.map((item) => {
-      const refKey =
-        typeof item?.sourceChunkId === "string" ? item.sourceChunkId.trim() : "";
-      const mapped = prompt.chunkMap.get(refKey) ?? null;
+    const activeChunks = await quizRepo.listActiveChunksForQuiz({
+      userId,
+      documentId,
+    });
 
-      return {
-        questionText: typeof item?.questionText === "string" ? item.questionText.trim() : "",
-        questionType: item?.questionType,
-        options: Array.isArray(item?.options)
-          ? item.options.map((opt) => (typeof opt === "string" ? opt.trim() : opt))
-          : [],
-        correctAnswer:
-          typeof item?.correctAnswer === "string" ? item.correctAnswer.trim() : "",
-        explanation:
-          typeof item?.explanation === "string" ? item.explanation.trim() : "",
-        sourceRef: refKey,
-        sourceChunkId: mapped?.chunkId ?? null,
-        sourcePageStart: mapped?.pageStart ?? null,
-        sourcePageEnd: mapped?.pageEnd ?? null,
-      };
+    const selection = selectContext({
+      chunks: activeChunks,
+      ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
+    });
+
+    const generated = await generateQuizQuestions({
+      chunks: selection.selectedChunks,
+      totalQuestions,
+      questionTypes,
+      difficulty,
+      maxOutputTokens,
     });
 
     return {
-      questions,
-      distribution,
-      difficulty,
-      totalQuestions,
-      telemetry: {
-        model: response.model ?? null,
-        inputTokens: response.usageMetadata?.inputTokens ?? null,
-        outputTokens: response.usageMetadata?.outputTokens ?? null,
-        totalTokens: response.usageMetadata?.totalTokens ?? null,
-        latencyMs,
-        retries: 0,
+      document: {
+        id: doc.id,
+        title: doc.title,
+        pageCount: doc.page_count ?? null,
       },
+      ...generated,
+      contextSelection: selection.summary,
     };
   }
 
   return {
     generateQuizQuestions,
+    generateQuizFromDocument,
   };
 }
 
