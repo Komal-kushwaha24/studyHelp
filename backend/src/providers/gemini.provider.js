@@ -223,15 +223,16 @@ export function createGeminiProvider({
     return cachedClient;
   }
 
-  async function withRetry(operationLabel, fn) {
+  async function withRetry(operationLabel, fn, maxRetries = embeddingMaxRetries) {
     let lastError = null;
-    for (let attempt = 0; attempt <= embeddingMaxRetries; attempt += 1) {
+    const boundedRetries = Math.max(0, maxRetries);
+    for (let attempt = 0; attempt <= boundedRetries; attempt += 1) {
       try {
         return await fn();
       } catch (error) {
         const safeError = toSafeGeminiError(error, operationLabel);
         lastError = safeError;
-        if (!safeError.retryable || attempt === embeddingMaxRetries) {
+        if (!safeError.retryable || attempt === boundedRetries) {
           throw safeError;
         }
         const delayMs = computeRetryDelayMs(attempt, embeddingBaseDelayMs, randomFn);
@@ -432,7 +433,9 @@ export function createGeminiProvider({
     model = llmModel,
     temperature = 0.2,
     maxOutputTokens = 8192,
-    timeoutMs = embeddingTimeoutMs,
+    timeoutMs = Math.max(embeddingTimeoutMs, 60_000),
+    maxRetries = 1,
+    thinkingConfig,
   }) {
     if (typeof systemInstruction !== "string" || systemInstruction.trim() === "") {
       throw new TypeError("systemInstruction must be a non-empty string.");
@@ -442,19 +445,23 @@ export function createGeminiProvider({
     }
 
     const client = getClient();
-    const response = await withRetry("Gemini structured JSON generation request", () =>
-      client.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          temperature,
-          maxOutputTokens,
-          responseMimeType: "application/json",
-          ...(responseJsonSchema ? { responseJsonSchema } : {}),
-          abortSignal: AbortSignal.timeout(timeoutMs),
-        },
-      }),
+    const response = await withRetry(
+      "Gemini structured JSON generation request",
+      () =>
+        client.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            temperature,
+            maxOutputTokens,
+            responseMimeType: "application/json",
+            ...(responseJsonSchema ? { responseJsonSchema } : {}),
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+            abortSignal: AbortSignal.timeout(timeoutMs),
+          },
+        }),
+      maxRetries,
     );
 
     const text = typeof response?.text === "string" ? response.text.trim() : "";

@@ -13,6 +13,7 @@ import {
   reprocessDocument,
   retryDocument,
 } from "../controllers/ragIngestion.controller.js";
+import { getDocumentQuizHistory } from "../controllers/quiz.controller.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { uploadSinglePdf } from "../middleware/upload.js";
@@ -22,6 +23,7 @@ import {
   updateDocumentSchema,
   uploadDocumentSchema,
 } from "../validation/document.schema.js";
+import { documentIdParamForQuizSchema } from "../validation/quiz.schema.js";
 
 const router = Router();
 
@@ -78,6 +80,12 @@ router.post(
   ingestionRateLimiter,
   validateRequest(documentIdParamSchema, "params"),
   reprocessDocument,
+);
+
+router.get(
+  "/:documentId/quiz-history",
+  validateRequest(documentIdParamForQuizSchema, "params"),
+  getDocumentQuizHistory,
 );
 
 router.get(

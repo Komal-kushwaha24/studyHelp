@@ -2,7 +2,10 @@ import { geminiProvider } from "../../providers/gemini.provider.js";
 import { documentRepository } from "../../repositories/document.repository.js";
 import { quizRepository } from "../../repositories/quiz.repository.js";
 import { validateGeneratedQuizPayload } from "../../validation/quiz.schema.js";
-import { selectRepresentativeChunks } from "./contextSelection.service.js";
+import {
+  DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET,
+  selectRepresentativeChunks,
+} from "./contextSelection.service.js";
 import {
   DEFAULT_QUIZ_DIFFICULTY,
   QUIZ_RESPONSE_JSON_SCHEMA,
@@ -11,6 +14,31 @@ import {
 } from "./promptConfig.js";
 
 export const DEFAULT_MAX_VALIDATION_RETRIES = 1;
+export const DEFAULT_QUIZ_GENERATION_TIMEOUT_MS = 60_000;
+
+/**
+ * Select lightweight thinking settings for structured quiz JSON so reasoning
+ * models do not burn 20-45s on internal chain-of-thought before emitting JSON.
+ */
+export function resolveQuizThinkingConfig(model, difficulty = DEFAULT_QUIZ_DIFFICULTY) {
+  if (typeof model !== "string" || model.trim() === "") {
+    return undefined;
+  }
+  if (/^gemini-3/i.test(model)) {
+    return { thinkingLevel: difficulty === "hard" ? "low" : "minimal" };
+  }
+  if (/^gemini-2\.5/i.test(model)) {
+    return { thinkingBudget: difficulty === "hard" ? 512 : 0 };
+  }
+  return undefined;
+}
+
+function resolveDefaultContextBudget(totalQuestions) {
+  if (totalQuestions <= 10) return Math.min(DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET, 2400);
+  if (totalQuestions <= 15) return Math.min(DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET, 3000);
+  if (totalQuestions <= 20) return Math.min(DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET, 3600);
+  return DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET;
+}
 
 export class QuizGenerationError extends Error {
   constructor(
@@ -120,12 +148,17 @@ export function createQuizGenerationService({
     let activeContents = basePrompt.contents;
     const startedAt = now();
 
+    const thinkingConfig = resolveQuizThinkingConfig(gemini?.llmModel, difficulty);
+
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const response = await gemini.generateStructuredJson({
         systemInstruction: basePrompt.systemInstruction,
         contents: activeContents,
         responseJsonSchema: QUIZ_RESPONSE_JSON_SCHEMA,
         maxOutputTokens,
+        timeoutMs: DEFAULT_QUIZ_GENERATION_TIMEOUT_MS,
+        maxRetries: 1,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
       });
 
       lastModel = response.model ?? lastModel;
@@ -254,9 +287,21 @@ export function createQuizGenerationService({
       documentId,
     });
 
+    const hasEnvContextBudget =
+      typeof process.env.QUIZ_CONTEXT_TOKEN_BUDGET === "string" &&
+      process.env.QUIZ_CONTEXT_TOKEN_BUDGET.trim() !== "";
+    const effectiveMaxContextTokens =
+      maxContextTokens !== undefined
+        ? maxContextTokens
+        : hasEnvContextBudget
+          ? undefined
+          : resolveDefaultContextBudget(totalQuestions);
+
     const selection = selectContext({
       chunks: activeChunks,
-      ...(maxContextTokens !== undefined ? { maxContextTokens } : {}),
+      ...(effectiveMaxContextTokens !== undefined
+        ? { maxContextTokens: effectiveMaxContextTokens }
+        : {}),
     });
 
     const generated = await generateQuizQuestions({

@@ -170,7 +170,38 @@ _No issues recorded yet._
 
 ### Quiz Generation
 
-_No issues recorded yet._
+#### QUIZ-GEN-001: Quiz generation latency caused by unbounded Gemini thinking overhead, 30s timeout retries, and fixed 4500-token context
+
+1. **Issue ID:** `QUIZ-GEN-001`
+2. **Feature:** AI Features — Quiz Generation (`POST /api/quizzes/generate`)
+3. **Problem:** Triggering `POST /api/quizzes/generate` from the frontend UI took noticeably too long to complete.
+4. **Error Message:** No error thrown on the happy path; excessive end-to-end request duration observed during quiz generation using the default LLM configuration (`gemini-3-flash-preview`).
+5. **Location:**
+   - [backend/src/providers/gemini.provider.js](../backend/src/providers/gemini.provider.js) (`withRetry`, `generateStructuredJson`)
+   - [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js) (`generateQuizQuestions`, `generateQuizFromDocument`)
+   - [backend/src/services/quiz/promptConfig.js](../backend/src/services/quiz/promptConfig.js) (`buildQuizGenerationPrompt`)
+   - [backend/src/config/rag.js](../backend/src/config/rag.js) (`DEFAULT_LLM_MODEL = "gemini-3-flash-preview"`)
+   - Endpoint: `POST /api/quizzes/generate`
+6. **Root Cause:**
+   - `generateStructuredJson` invoked `gemini-3-flash-preview` without a `thinkingConfig`, allowing default internal chain-of-thought reasoning to emit large volumes of thinking tokens before generating the structured JSON array of 10–30 questions.
+   - `generateStructuredJson` reused `embeddingTimeoutMs` (`30_000` ms) and `embeddingMaxRetries` (`3`) inside `withRetry`, causing slow structured generations exceeding 30s to abort with `TimeoutError` and retry up to 3 additional times from scratch.
+   - `generateQuizFromDocument` always applied the full `4500`-token `DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET` regardless of quiz length (10–30 questions), and prompts allowed multi-sentence explanations.
+7. **Solution:**
+   - Updated `withRetry` and `generateStructuredJson` in [backend/src/providers/gemini.provider.js](../backend/src/providers/gemini.provider.js) to accept optional `thinkingConfig`, raise default structured-JSON `timeoutMs` to `Math.max(embeddingTimeoutMs, 60_000)`, and bound structured generation retries via `maxRetries = 1` (leaving embedding retry behavior untouched).
+   - Added `resolveQuizThinkingConfig(model, difficulty)` in [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js) to pass `{ thinkingLevel: "minimal" }` (`"low"` for `hard`) on `gemini-3*` models and `{ thinkingBudget: 0 }` (`512` for `hard`) on `gemini-2.5*` models, and passed `maxRetries: 1` with `DEFAULT_QUIZ_GENERATION_TIMEOUT_MS = 60_000`.
+   - Scaled the default quiz context budget in [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js) by question count when neither caller nor `QUIZ_CONTEXT_TOKEN_BUDGET` overrides it (`2400` for `10`, `3000` for `15`, `3600` for `20`, `4500` for `25`–`30`).
+   - Tightened explanation brevity guidance in [backend/src/services/quiz/promptConfig.js](../backend/src/services/quiz/promptConfig.js) (`one brief sentence (max ~25 words)`).
+8. **Files Changed:**
+   - [backend/src/providers/gemini.provider.js](../backend/src/providers/gemini.provider.js)
+   - [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js)
+   - [backend/src/services/quiz/promptConfig.js](../backend/src/services/quiz/promptConfig.js)
+   - [backend/test/gemini-provider.test.js](../backend/test/gemini-provider.test.js)
+   - [backend/test/quiz-generation.test.js](../backend/test/quiz-generation.test.js)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\backend test`: `205` of `205` unit/integration tests passed (`0` failed, `0` skipped) using mocked Gemini SDK clients, including `resolveQuizThinkingConfig` and `generateStructuredJson` `thinkingConfig`/`maxRetries` tests.
+   - Live browser timing against restarted Express + real Gemini API: Verification pending (requires restarting local backend server and generating a live quiz).
+10. **Learning:**
+    - Structured JSON extraction/generation workloads on reasoning-capable Gemini models (`gemini-3*`, `gemini-2.5*`) should explicitly set low/minimal `thinkingConfig` and separate LLM timeouts/retry bounds from embedding defaults (`embeddingTimeoutMs` / `embeddingMaxRetries`) so long reasoning does not stall responses or trigger repeated 30s timeout loops.
 
 ---
 

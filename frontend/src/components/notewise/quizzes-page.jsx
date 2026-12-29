@@ -1,189 +1,589 @@
-import { useState } from 'react'
-import { ArrowLeft, Check, Info, Sparkles, Target } from 'lucide-react'
-import { EmptyState } from '@/components/ui'
-import { useAppState } from './app-state'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  Clock,
+  FileText,
+  History,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Target,
+} from 'lucide-react'
+import { Badge, EmptyState, ErrorState, LoadingState } from '@/components/ui'
+import {
+  DEFAULT_QUIZ_DIFFICULTY,
+  DEFAULT_QUIZ_QUESTION_COUNT,
+  QUIZ_DIFFICULTY_OPTIONS,
+  QUIZ_QUESTION_COUNTS,
+  QUIZ_QUESTION_TYPES,
+  formatDifficultyLabel,
+  formatQuizApiError,
+  formatQuizDate,
+  generateQuiz,
+  getDocumentQuizHistory,
+} from '@/lib/quiz-api'
+import { useAuth } from './auth-context'
+import { useDocuments } from './documents-context'
+import { QuizRunner } from './quiz-runner'
 import { PageHeader } from './shared'
+import { useStudySessions } from './study-sessions-context'
+
+const FORMAT_OPTIONS = [
+  { id: 'mcq', label: 'Multiple Choice' },
+  { id: 'true_false', label: 'True / False' },
+]
 
 /**
- * Pure Frontend UI — AI Quizzes tab & standalone page.
- * Shows honest empty/unavailable state + quiz configuration UI (MCQ & True/False only).
- * NO fake questions, NO fake quiz backend logic.
- * TODO(backend): Connect GET/POST /api/courses/:courseId/quizzes.
+ * Elegant two-column Quiz Studio (left: configure & generate; right: per-document
+ * quiz history & retakes) wired to Phase 6 backend endpoints.
  */
-function QuizzesUi({ lockedCourseId }) {
-  const { courseContents } = useAppState()
-  const [showConfig, setShowConfig] = useState(false)
-  const [count, setCount] = useState(10)
-  const [types, setTypes] = useState(['mcq', 'true_false'])
-  const [difficulty, setDifficulty] = useState('Medium')
-  const [notice, setNotice] = useState('')
+function QuizzesHub({ lockedCourseId }) {
+  const { authFetch } = useAuth()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const {
+    documents: libraryDocuments,
+    isLoading: docsLoading,
+    error: docsError,
+    refreshDocuments,
+  } = useDocuments()
+  const { studySessions } = useStudySessions()
 
-  const sessionDocs = lockedCourseId ? courseContents[lockedCourseId]?.documents ?? [] : []
+  const candidateDocuments = useMemo(() => {
+    const safeLib = Array.isArray(libraryDocuments) ? libraryDocuments.filter(Boolean) : []
+    if (!lockedCourseId) return safeLib
 
-  function toggleType(t) {
-    setTypes((prev) => {
-      if (prev.includes(t)) return prev.length > 1 ? prev.filter((x) => x !== t) : prev
-      return [...prev, t]
+    const session = (studySessions ?? []).find((s) => s?.id === lockedCourseId)
+    if (!session || !Array.isArray(session.documents)) return safeLib
+    const sessionDocIds = new Set(session.documents.map((d) => d?.id).filter(Boolean))
+    return safeLib.filter((d) => sessionDocIds.has(d.id))
+  }, [libraryDocuments, lockedCourseId, studySessions])
+
+  const readyDocuments = useMemo(
+    () => candidateDocuments.filter((d) => d.status === 'ready'),
+    [candidateDocuments],
+  )
+  const nonReadyCount = candidateDocuments.length - readyDocuments.length
+
+  const requestedDocParam = searchParams.get('documentId') || ''
+  const [manualDocId, setManualDocId] = useState('')
+  const [count, setCount] = useState(DEFAULT_QUIZ_QUESTION_COUNT)
+  const [questionTypes, setQuestionTypes] = useState(QUIZ_QUESTION_TYPES)
+  const [difficulty, setDifficulty] = useState(DEFAULT_QUIZ_DIFFICULTY)
+  const [generating, setGenerating] = useState(false)
+  const [generateError, setGenerateError] = useState('')
+  const generateLockRef = useRef(false)
+
+  const selectedReadyDocId = useMemo(() => {
+    if (manualDocId && readyDocuments.some((d) => d.id === manualDocId)) {
+      return manualDocId
+    }
+    if (requestedDocParam && readyDocuments.some((d) => d.id === requestedDocParam)) {
+      return requestedDocParam
+    }
+    return readyDocuments[0]?.id ?? ''
+  }, [manualDocId, requestedDocParam, readyDocuments])
+
+  const [manualHistoryDocId, setManualHistoryDocId] = useState('')
+  const historyDocId = useMemo(() => {
+    if (manualHistoryDocId && candidateDocuments.some((d) => d.id === manualHistoryDocId)) {
+      return manualHistoryDocId
+    }
+    if (selectedReadyDocId) return selectedReadyDocId
+    return candidateDocuments[0]?.id ?? ''
+  }, [manualHistoryDocId, candidateDocuments, selectedReadyDocId])
+
+  const [historyReloadNonce, setHistoryReloadNonce] = useState(0)
+  const [historyState, setHistoryState] = useState({
+    docId: '',
+    reloadNonce: 0,
+    document: null,
+    quizzes: [],
+    error: '',
+  })
+
+  useEffect(() => {
+    if (!historyDocId) return undefined
+
+    let active = true
+    const targetDocId = historyDocId
+    const targetNonce = historyReloadNonce
+
+    getDocumentQuizHistory(authFetch, targetDocId)
+      .then((data) => {
+        if (!active) return
+        setHistoryState({
+          docId: targetDocId,
+          reloadNonce: targetNonce,
+          document: data?.document ?? null,
+          quizzes: Array.isArray(data?.quizzes) ? data.quizzes : [],
+          error: '',
+        })
+      })
+      .catch((err) => {
+        if (!active) return
+        setHistoryState({
+          docId: targetDocId,
+          reloadNonce: targetNonce,
+          document: null,
+          quizzes: [],
+          error: formatQuizApiError(err, 'Unable to load quiz history for this document.'),
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authFetch, historyDocId, historyReloadNonce])
+
+  const isHistoryLoading =
+    Boolean(historyDocId) &&
+    (historyState.docId !== historyDocId || historyState.reloadNonce !== historyReloadNonce)
+  const historyError =
+    !isHistoryLoading && historyState.docId === historyDocId ? historyState.error : ''
+  const historyQuizzes =
+    !isHistoryLoading && historyState.docId === historyDocId ? historyState.quizzes : []
+
+  const retryHistory = useCallback(() => {
+    setHistoryReloadNonce((n) => n + 1)
+  }, [])
+
+  function handleTypeToggle(typeId) {
+    setQuestionTypes((prev) => {
+      if (prev.includes(typeId)) {
+        // Keep at least one checkbox selected so requests always stay valid.
+        return prev.length > 1 ? prev.filter((item) => item !== typeId) : prev
+      }
+      return [...prev, typeId]
     })
   }
 
+  async function handleGenerateSubmit(e) {
+    e.preventDefault()
+    if (generateLockRef.current || !selectedReadyDocId || questionTypes.length === 0) return
+
+    generateLockRef.current = true
+    setGenerating(true)
+    setGenerateError('')
+
+    try {
+      const response = await generateQuiz(authFetch, {
+        documentId: selectedReadyDocId,
+        totalQuestions: count,
+        questionTypes,
+        difficulty,
+      })
+      const createdQuizId = response?.quizId || response?.quiz?.id
+      if (!createdQuizId) {
+        throw new Error('Quiz generation succeeded, but no quiz ID was returned.')
+      }
+      navigate(`/quizzes/${encodeURIComponent(createdQuizId)}`)
+    } catch (err) {
+      setGenerateError(formatQuizApiError(err, 'Failed to generate quiz. Please try again.'))
+    } finally {
+      generateLockRef.current = false
+      setGenerating(false)
+    }
+  }
+
+  if (docsLoading && candidateDocuments.length === 0) {
+    return <LoadingState label="Loading your uploaded PDFs..." rows={4} />
+  }
+
+  if (docsError && candidateDocuments.length === 0) {
+    return (
+      <ErrorState
+        title="Unable to load documents"
+        description={docsError}
+        action={
+          <button type="button" className="button small-button" onClick={refreshDocuments}>
+            Retry
+          </button>
+        }
+      />
+    )
+  }
+
   return (
-    <div className="stack" style={{ gap: 16 }}>
+    <div className="reveal stack gap-6">
       {!lockedCourseId ? (
         <PageHeader
           title="Quizzes"
-          description="Practice with Multiple Choice and True/False quizzes once backend generation is connected."
           action={
-            <button type="button" className="button" onClick={() => setShowConfig(true)}>
-              <Sparkles size={15} /> Create Quiz UI
-            </button>
+            <Link to="/documents" className="button secondary small-button">
+              <FileText size={14} /> Manage PDFs
+            </Link>
           }
         />
       ) : (
-        <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h2 className="section-title">AI Quizzes</h2>
-            <p className="tiny muted">Multiple Choice &amp; True/False workspace UI.</p>
-          </div>
-          {!showConfig && (
-            <button type="button" className="button small-button" onClick={() => setShowConfig(true)}>
-              <Sparkles size={14} /> Create Quiz
-            </button>
-          )}
+        <div className="between flex-wrap gap-3">
+          <h2 className="section-title">Session Quizzes</h2>
+          <Link to="/quizzes" className="button secondary small-button">
+            All Quizzes
+          </Link>
         </div>
       )}
 
-      {notice && (
-        <div className="inline-alert inline-alert--info" role="status">
-          <Info size={14} />
-          <span>{notice}</span>
-        </div>
-      )}
-
-      {showConfig ? (
-        <div className="card panel stack" style={{ gap: 16 }}>
-          <div className="row" style={{ gap: 10 }}>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Back to quiz empty state"
-              onClick={() => setShowConfig(false)}
-            >
-              <ArrowLeft size={16} />
-            </button>
-            <div>
-              <h2 className="section-title">Create Quiz</h2>
-              <p className="tiny muted">UI configuration only — no questions are generated yet.</p>
-            </div>
-          </div>
-
-          <form
-            className="stack"
-            style={{ gap: 14 }}
-            onSubmit={(e) => {
-              e.preventDefault()
-              setNotice(
-                'Frontend UI only — connect POST /api/courses/:courseId/quizzes to generate real quiz questions.',
-              )
-            }}
-          >
-            <label className="label">
-              Number of Questions
-              <select
-                className="field"
-                value={count}
-                onChange={(e) => setCount(Number(e.target.value))}
-              >
-                {[5, 10, 15, 20, 25, 30].map((n) => (
-                  <option key={n} value={n}>{n} questions</option>
-                ))}
-              </select>
-            </label>
-
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="small" style={{ fontWeight: 700 }}>Question Types</span>
-              <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-                {[
-                  ['mcq', 'Multiple Choice'],
-                  ['true_false', 'True / False'],
-                ].map(([id, label]) => {
-                  const active = types.includes(id)
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`type-chip ${active ? 'active' : ''}`}
-                      onClick={() => toggleType(id)}
-                    >
-                      {active && <Check size={13} />} {label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="stack" style={{ gap: 8 }}>
-              <span className="small" style={{ fontWeight: 700 }}>Difficulty</span>
-              <div className="segmented-control">
-                {['Easy', 'Medium', 'Hard'].map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    className={difficulty === lvl ? 'active' : ''}
-                    onClick={() => setDifficulty(lvl)}
-                  >
-                    {lvl}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {sessionDocs.length > 0 && (
-              <div className="stack" style={{ gap: 6 }}>
-                <span className="small" style={{ fontWeight: 700 }}>Select Materials</span>
-                {sessionDocs.map((doc) => (
-                  <label key={doc.id} className="checklist-row">
-                    <input type="checkbox" defaultChecked />
-                    <span className="small truncate" style={{ flex: 1 }}>{doc.name}</span>
-                    <span className="tiny muted">{doc.type}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="button"
-              style={{ width: '100%', justifyContent: 'center' }}
-            >
-              <Sparkles size={15} /> Generate Quiz
-            </button>
-          </form>
-        </div>
-      ) : (
+      {readyDocuments.length === 0 && candidateDocuments.length === 0 ? (
         <EmptyState
           icon={<Target size={24} />}
-          title="No quizzes generated yet"
-          description="AI quiz generation and scoring are not connected in this frontend-only build. Connect POST /api/courses/:courseId/quizzes to enable quizzes."
+          title="No uploaded PDFs yet"
+          description="Upload and process a PDF in Documents to start generating grounded quizzes."
           action={
-            <button type="button" className="button small-button" onClick={() => setShowConfig(true)}>
-              <Sparkles size={14} /> Open Create Quiz UI
-            </button>
+            <Link to="/documents" className="button small-button">
+              <FileText size={14} /> Upload a PDF
+            </Link>
           }
         />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Quiz Studio Configuration */}
+          <div className="lg:col-span-7">
+            {readyDocuments.length === 0 ? (
+              <EmptyState
+                icon={<Target size={24} />}
+                title="No ready PDFs available yet"
+                description={`${nonReadyCount} uploaded PDF${nonReadyCount === 1 ? ' is' : 's are'} still processing or failed. Open Documents to finish processing.`}
+                action={
+                  <Link to="/documents" className="button small-button">
+                    <FileText size={14} /> Go to Documents
+                  </Link>
+                }
+              />
+            ) : (
+              <div className="sh-card p-6 stack gap-6">
+                <div className="row gap-3">
+                  <span
+                    className="stat-icon shrink-0"
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 10,
+                      display: 'grid',
+                      placeItems: 'center',
+                      background: 'var(--lavender)',
+                      color: 'var(--primary)',
+                    }}
+                  >
+                    <Sparkles size={16} />
+                  </span>
+                  <h2 className="section-title">Configure Quiz</h2>
+                </div>
+
+                <form className="stack gap-5" onSubmit={handleGenerateSubmit}>
+                  {/* Document Selector */}
+                  <label className="label">
+                    Source PDF
+                    <select
+                      className="field"
+                      aria-label="Select processed PDF"
+                      disabled={generating}
+                      value={selectedReadyDocId}
+                      onChange={(e) => {
+                        const nextId = e.target.value
+                        setManualDocId(nextId)
+                        setManualHistoryDocId(nextId)
+                        setGenerateError('')
+                      }}
+                    >
+                      {readyDocuments.map((doc) => (
+                        <option key={doc.id} value={doc.id}>
+                          {doc.title || doc.original_filename}
+                          {doc.page_count ? ` (${doc.page_count} pages)` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {/* Question Count Pills */}
+                  <div className="stack gap-2">
+                    <span className="small font-bold">Number of Questions</span>
+                    <div
+                      className="grid grid-cols-5 gap-2"
+                      role="radiogroup"
+                      aria-label="Number of questions"
+                    >
+                      {QUIZ_QUESTION_COUNTS.map((n) => {
+                        const active = count === n
+                        return (
+                          <button
+                            key={n}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={generating}
+                            onClick={() => setCount(n)}
+                            style={{
+                              padding: '10px 6px',
+                              borderRadius: 10,
+                              border: active
+                                ? '1.5px solid var(--primary)'
+                                : '1px solid var(--border)',
+                              background: active ? 'var(--lavender)' : 'var(--bg-soft)',
+                              color: active ? 'var(--primary)' : 'var(--foreground)',
+                              fontWeight: 700,
+                              fontSize: 13,
+                              transition: 'all 0.18s ease',
+                            }}
+                          >
+                            {n}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Question Format Checkboxes */}
+                  <div className="stack gap-2">
+                    <span className="small font-bold">Question Format</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {FORMAT_OPTIONS.map((opt) => {
+                        const checked = questionTypes.includes(opt.id)
+                        return (
+                          <label
+                            key={opt.id}
+                            className="flex items-center gap-3 p-3.5 rounded-xl cursor-pointer transition-all"
+                            style={{
+                              border: checked
+                                ? '1.5px solid var(--primary)'
+                                : '1px solid var(--border)',
+                              background: checked ? 'var(--lavender)' : 'var(--bg-soft)',
+                              opacity: generating ? 0.65 : 1,
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              className="sr-only"
+                              checked={checked}
+                              disabled={generating}
+                              onChange={() => handleTypeToggle(opt.id)}
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="shrink-0 grid place-items-center"
+                              style={{
+                                width: 18,
+                                height: 18,
+                                borderRadius: 5,
+                                border: checked
+                                  ? '1.5px solid var(--primary)'
+                                  : '1.5px solid var(--border-strong)',
+                                background: checked ? 'var(--primary)' : 'var(--card)',
+                                color: '#fff',
+                                transition: 'all 0.15s ease',
+                              }}
+                            >
+                              {checked && <Check size={12} strokeWidth={3} />}
+                            </span>
+                            <span className="small font-bold leading-tight">{opt.label}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Difficulty Segmented Control */}
+                  <div className="stack gap-2">
+                    <span className="small font-bold">Difficulty</span>
+                    <div className="segmented-control" role="radiogroup" aria-label="Difficulty level">
+                      {QUIZ_DIFFICULTY_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={difficulty === opt.value}
+                          disabled={generating}
+                          className={difficulty === opt.value ? 'active' : ''}
+                          onClick={() => setDifficulty(opt.value)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {generateError && (
+                    <div className="inline-alert inline-alert--error" role="alert">
+                      <AlertCircle size={15} className="shrink-0" />
+                      <span>{generateError}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      className="button w-full sm:w-auto"
+                      disabled={generating || !selectedReadyDocId || questionTypes.length === 0}
+                    >
+                      <Sparkles size={15} />
+                      <span>{generating ? 'Generating Quiz...' : `Generate ${count} Questions`}</span>
+                      {!generating && <ArrowRight size={15} />}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Per-Document Quiz History */}
+          <div className="lg:col-span-5">
+            <div className="sh-card p-6 stack gap-4">
+              <div className="row gap-3">
+                <span
+                  className="shrink-0"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    display: 'grid',
+                    placeItems: 'center',
+                    background: 'var(--bg-soft)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--primary)',
+                  }}
+                >
+                  <History size={16} />
+                </span>
+                <h2 className="section-title">Quiz History</h2>
+              </div>
+
+              <select
+                className="field"
+                aria-label="Filter quiz history by document"
+                disabled={generating}
+                value={historyDocId}
+                onChange={(e) => setManualHistoryDocId(e.target.value)}
+              >
+                {candidateDocuments.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.title || doc.original_filename}
+                    {doc.status !== 'ready' ? ` (${doc.status})` : ''}
+                  </option>
+                ))}
+              </select>
+
+              {isHistoryLoading ? (
+                <LoadingState label="Loading quiz history..." rows={3} />
+              ) : historyError ? (
+                <ErrorState
+                  title="Unable to load history"
+                  description={historyError}
+                  action={
+                    <button type="button" className="button secondary small-button" onClick={retryHistory}>
+                      Retry
+                    </button>
+                  }
+                />
+              ) : historyQuizzes.length === 0 ? (
+                <EmptyState
+                  icon={<Clock size={20} />}
+                  title="No quizzes yet"
+                  description="Generated quizzes for this PDF will appear here."
+                />
+              ) : (
+                <div className="stack gap-3">
+                  {historyQuizzes.map((item) => {
+                    const latest = item.latestAttempt
+                    const hasAttempts = item.attemptCount > 0 && latest
+                    return (
+                      <div
+                        key={item.quizId}
+                        className="p-3.5 rounded-xl stack gap-2.5 transition-all"
+                        style={{
+                          border: '1px solid var(--border)',
+                          background: 'var(--bg-soft)',
+                        }}
+                      >
+                        <div className="between gap-2 items-start">
+                          <div className="min-w-0">
+                            <div className="small font-bold truncate">
+                              {item.documentTitle || historyState.document?.title || 'Document Quiz'}
+                            </div>
+                            <div className="tiny muted mt-0.5">
+                              {item.totalQuestions} Qs · {formatDifficultyLabel(item.difficulty)} ·{' '}
+                              {item.mcqCount > 0 && item.trueFalseCount > 0
+                                ? `${item.mcqCount} MCQ, ${item.trueFalseCount} T/F`
+                                : item.mcqCount > 0
+                                  ? 'MCQ only'
+                                  : 'True/False only'}
+                            </div>
+                          </div>
+
+                          {hasAttempts ? (
+                            <Badge variant="success" className="shrink-0">
+                              {latest.score}/{latest.totalQuestions} ({latest.percentage}%)
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary" className="shrink-0">
+                              New
+                            </Badge>
+                          )}
+                        </div>
+
+                        <div className="between flex-wrap gap-2 pt-1">
+                          <span className="tiny muted">
+                            {hasAttempts
+                              ? `Completed ${formatQuizDate(latest.completedAt)}`
+                              : `Created ${formatQuizDate(item.createdAt)}`}
+                          </span>
+
+                          <div className="row gap-2">
+                            {hasAttempts && (
+                              <Link
+                                to={`/quizzes/${encodeURIComponent(item.quizId)}?view=result`}
+                                className="button secondary small-button"
+                              >
+                                Result
+                              </Link>
+                            )}
+                            <Link
+                              to={`/quizzes/${encodeURIComponent(item.quizId)}`}
+                              className="button small-button"
+                            >
+                              {hasAttempts ? (
+                                <>
+                                  <RotateCcw size={12} /> Retake
+                                </>
+                              ) : (
+                                <>
+                                  <Play size={12} /> Start
+                                </>
+                              )}
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
 }
 
 export function CourseQuizzesTab({ courseId }) {
-  return <QuizzesUi lockedCourseId={courseId} />
+  return <QuizzesHub lockedCourseId={courseId} />
 }
 
 export function QuizzesPage() {
-  return <QuizzesUi />
+  return <QuizzesHub />
 }
 
 export function QuizRunnerRoute() {
-  return <QuizzesUi />
+  const { quizId = '' } = useParams()
+  const decodedId = (() => {
+    try {
+      return decodeURIComponent(quizId)
+    } catch {
+      return quizId
+    }
+  })()
+  return <QuizRunner quizId={decodedId} />
 }

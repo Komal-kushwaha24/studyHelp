@@ -11,6 +11,7 @@ import {
 import {
   QuizGenerationError,
   createQuizGenerationService,
+  resolveQuizThinkingConfig,
 } from "../src/services/quiz/quizGeneration.service.js";
 
 const CONTROLLED_TEST_CHUNKS = [
@@ -254,4 +255,23 @@ test("createQuizGenerationService rejects empty chunks and malformed JSON cleanl
     }),
     (err) => err instanceof QuizGenerationError && err.code === "MALFORMED_QUIZ_JSON",
   );
+});
+
+test("resolveQuizThinkingConfig minimizes thinking overhead on Gemini 3 and 2.5 models", () => {
+  assert.deepEqual(resolveQuizThinkingConfig("gemini-3-flash-preview", "easy"), {
+    thinkingLevel: "minimal",
+  });
+  assert.deepEqual(resolveQuizThinkingConfig("gemini-3-flash-preview", "medium"), {
+    thinkingLevel: "minimal",
+  });
+  assert.deepEqual(resolveQuizThinkingConfig("gemini-3-flash-preview", "hard"), {
+    thinkingLevel: "low",
+  });
+  assert.deepEqual(resolveQuizThinkingConfig("gemini-2.5-flash", "medium"), {
+    thinkingBudget: 0,
+  });
+  assert.deepEqual(resolveQuizThinkingConfig("gemini-2.5-flash", "hard"), {
+    thinkingBudget: 512,
+  });
+  assert.equal(resolveQuizThinkingConfig(undefined, "medium"), undefined);
 });
