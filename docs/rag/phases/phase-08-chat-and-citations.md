@@ -132,4 +132,69 @@ The visible assistant name stays **`MissT Tutor`** everywhere, matching the exis
 
 ## 8. Quick interview recap (60–90 seconds)
 
-> *"In Phase 8, I persisted MissT Tutor chat history and wired the full React workflow without redesigning the UI. On PostgreSQL, I used composite ownership foreign keys—`UNIQUE (user_id, id)` on `tutor_conversations` and `FOREIGN KEY (user_id, conversation_id)` on `tutor_messages`—so even a buggy query running under `BYPASSRLS` cannot insert User B's message into User A's chat. Instead of linking citations to `document_chunks.id` (which breaks when reprocessing deletes old chunks), each assistant message saves an immutable `sources jsonb` snapshot validated as an array. The `/api/tutor/*` endpoints enforce JWT auth, strict Zod schemas, `20 req/min` rate limiting, `409` guards until a PDF is `ready`, atomic user+assistant message writes, and safe Gemini error mapping. On the frontend, `PdfViewer` exposes state-specific Process/Retry/Reprocess buttons, polls `/status` every 3 seconds only while active, and jumps directly to `#page=N` when a student clicks `View →` on any verified citation. All 182 backend tests, 4/4 live DB constraint checks, ESLint, and Vite build pass."*
+> *"In Phase 8, I persisted MissT Tutor chat history and wired the full React workflow without redesigning the UI. On PostgreSQL, I used composite ownership foreign keys—`UNIQUE (user_id, id)` on `tutor_conversations` and `FOREIGN KEY (user_id, conversation_id)` on `tutor_messages`—so even a buggy query running under `BYPASSRLS` cannot insert User B's message into User A's chat. Instead of linking citations to `document_chunks.id` (which breaks when reprocessing deletes old chunks), each assistant message saves an immutable `sources jsonb` snapshot validated as an array. The `/api/tutor/*` endpoints enforce JWT auth, strict Zod schemas, `20 req/min` rate limiting, `409` guards until a PDF is `ready`, atomic user+assistant message writes, and safe Gemini error mapping. On the frontend, `PdfViewer` exposes state-specific Process/Retry/Reprocess buttons, polls `/status` every 3 seconds only while active, and jumps directly to `#page=N` when a student clicks `View →` on any verified citation. During live testing, I also caught and fixed three classic real-world bugs: short 60s Supabase signed URLs causing `InvalidJWT` on citation jumps, `node-pg` returning `BIGINT` `file_size` as a string causing `0 KB`, and reactive-only token refresh spamming `401` console errors on idle tabs."*
+
+---
+
+## 9. Live browser fixes (`2026-12-29`)
+
+After testing the live UI at `http://localhost:5173/documents/:id` with DevTools open, **3 real bugs** showed up and were fixed right away:
+
+### Fix 1 — `InvalidJWT: "exp" claim timestamp check failed` when clicking `View →`
+- **What happened:** Clicking **`View →`** on a citation showed `"Jumped to cited page p. 4."` above the PDF iframe, and inside the iframe Supabase Storage returned HTTP `400`:
+  ```json
+  {"statusCode":"400","error":"InvalidJWT","message":"\"exp\" claim timestamp check failed","code":"InvalidJWT"}
+  ```
+- **Why it happened (2 causes working together):**
+  1. [document.controller.js](../../../backend/src/controllers/document.controller.js) created signed URLs with `SIGNED_URL_EXPIRES_SECONDS = 60` (**just 1 minute**). Normal reading + asking MissT Tutor easily takes longer than 60 seconds.
+  2. [pdf-viewer.jsx](../../../frontend/src/components/notewise/pdf-viewer.jsx) only fetched a signed URL when `[backendDocId, getSignedFileUrl]` changed. When the user stayed on **Original Document** and clicked `View →`, `pageJumpNonce` remounted `<iframe key={...pageJumpNonce}>` with the **old expired URL**.
+- **What we changed:**
+  - Raised `SIGNED_URL_EXPIRES_SECONDS` from `60` → **`900` (15 minutes)** — matches the access JWT lifetime while keeping the Supabase Storage bucket private and URLs short-lived.
+  - Added `computeExpiresAt()`, `signedCacheRef` (`{ docId, url, expiresAt }`), and `SIGNED_URL_REFRESH_SKEW_MS = 60_000` inside `pdf-viewer.jsx`:
+    - On mount, document switch, **or** citation jump (`pageJumpNonce`), reuse the cached URL only if it matches `backendDocId` and has **> 60s remaining**. Otherwise auto-fetch a fresh signed URL.
+    - Turned **Open PDF in new tab** from a raw `<a href={activeUrl}>` into a button (`handleOpenInNewTab`) that refreshes the link first if stale.
+    - Also replaced the outdated `"PDF text extraction connects in the next step."` empty-rail message with `"No chapter headings detected yet for this PDF."`.
+- **Why this approach over alternatives:**
+  - *Alternative A — Make the Storage bucket public:* Rejected — exposes every student's private PDFs to anyone with a URL.
+  - *Alternative B — Always refetch a signed URL on every citation click:* Unnecessary extra backend + Supabase HTTP call when the URL still has 14 minutes left. Expiry-aware caching gives zero wasted calls on fast jumps and zero `InvalidJWT` after idle time.
+  - *Alternative C — Very long TTL (e.g. 7 days):* Increases link-leak blast radius. `900s` (15 min) balances usability and privacy cleanly.
+- **Trade-off / nuance:** If a student leaves the tab idle for > 15 min, clicking `View →` refreshes asynchronously (one brief frame might load the fresh URL once `.then()` resolves). Remember to **restart the backend server** so `SIGNED_URL_EXPIRES_SECONDS = 900` takes effect.
+
+### Fix 2 — Every PDF displayed **`0 KB`**
+- **What happened:** The PDF toolbar (and Documents cards) printed `0 KB` even though `public.documents` enforces `CHECK (file_size > 0 AND file_size <= 20971520)`.
+- **Why it happened:**
+  - In [20261216173000_create_documents_table.sql](../../../supabase/migrations/20261216173000_create_documents_table.sql), `file_size` is PostgreSQL **`BIGINT` (`int8`)**.
+  - The `pg` (`node-pg`) driver returns `BIGINT` values as **strings** (e.g., `"248192"`) because PostgreSQL 64-bit integers can exceed JavaScript's `Number.MAX_SAFE_INTEGER` (`2^53 - 1`).
+  - `formatDocumentSize(bytes)` in [documents-api.js](../../../frontend/src/lib/documents-api.js) rejected strings (`typeof bytes !== 'number'`), returning `'0 KB'` every time.
+- **What we changed:**
+  - Converted string inputs with `const numeric = typeof bytes === 'string' ? Number(bytes) : bytes` and checked `Number.isFinite(numeric) && numeric > 0`.
+  - Normalized `sizeBytes` in `toSessionDocumentEntry()`.
+  - Simplified `displaySize` in `pdf-viewer.jsx` so it uses `formatDocumentSize(liveDoc.file_size)` / `formatDocumentSize(doc.file_size)` without the old `typeof doc.file_size === 'number'` guard.
+- **Why fix it in the frontend formatter instead of changing SQL to `int4`?**
+  - Leaving the DB column as `bigint` avoids an unnecessary schema migration and keeps the existing backend API shape intact. And since PDF uploads are capped at `20 MB` (`20,971,520` bytes), `Number(bytes)` is completely exact in JS (far below `2^53 - 1`).
+- **Interview lesson:** *"Never assume `pg` returns PostgreSQL `BIGINT` or `NUMERIC` as JavaScript numbers — `node-pg` returns them as strings to avoid silent precision loss."*
+
+### Fix 3 — Red **`401 (Unauthorized)`** errors in DevTools console on idle tabs
+- **What happened:** After the 15-minute access token expired, opening a document fired `/api/documents/:id/file` and `/api/tutor/conversations` in parallel with the dead token. Both returned HTTP `401` before `fetchWithAuth` refreshed and retried them successfully.
+- **Why it happened:** [auth-api.js](../../../frontend/src/lib/auth-api.js) only called `refreshSession()` **reactively** (after waiting for a `401` response).
+- **What we changed:**
+  - Added `isJwtExpiringSoon(token, skewSeconds = 10)` to base64url-decode the JWT payload's `exp` claim purely as a **UX/network optimization**.
+  - Inside `fetchWithAuth()`, if `!token || isJwtExpiringSoon(token)`, await the existing **single-flight `refreshSession()`** lock *before* sending the request.
+  - Kept the existing reactive `401` retry fallback unchanged (in case of server clock skew or revoked session).
+- **Security note:** Decoding a JWT payload on the client **does NOT verify its signature and grants zero trust**. The backend's `authenticate` middleware (`verifyAccessToken`) remains the sole security authority. Decoding `exp` only avoids sending a request the browser already knows is expired.
+- **Why single-flight matters:** When `PdfViewer` and `MissTAIPanel` mount at the same instant, both `await` the **same** `activeRefreshPromise`, issuing **1** `/api/auth/refresh` call instead of 2 racing rotations (which would trigger refresh-token reuse detection and log the user out!).
+
+### Non-bugs observed in the same screenshot
+- `Failed to update QuickPro worker preference: PageWorldBridgeErr` comes from a Chrome browser extension (`content.883ade9e.js`), not StudyHelp.
+- `MissT Tutor` appeared below the fold only because DevTools narrowed the viewport below `1080px`, activating `@media (max-width: 1080px)` which stacks `.course-split` vertically.
+
+### Files touched & re-verification (`2026-12-29`)
+- **Modified:** [document.controller.js](../../../backend/src/controllers/document.controller.js), [documents-api.js](../../../frontend/src/lib/documents-api.js), [pdf-viewer.jsx](../../../frontend/src/components/notewise/pdf-viewer.jsx), [auth-api.js](../../../frontend/src/lib/auth-api.js).
+- **Backend `npm test`:** **`182 / 182` passed** (`0` fail, `4.27s`).
+- **Frontend `npm run lint`:** **`0` errors, `0` warnings**.
+- **Frontend `npm run build`:** exited **`0`** (`4.63s`, `dist/assets/index-CgQ_ZFBM.js 627.43 kB`).
+
+### Interview takeaways from these 3 bugs
+1. **Short-lived signed URLs + SPA state:** Always pair short Storage URL TTLs with expiry-aware client refresh, especially when re-mounting iframes or opening new tabs.
+2. **Database driver type quirks (`node-pg`):** `BIGINT` / `NUMERIC` serialize as strings in JS — strict `typeof === 'number'` checks silently break UI formatting.
+3. **Proactive single-flight JWT refresh:** Checking `exp` client-side avoids unnecessary `401` roundtrips while preserving server-side signature verification and preventing concurrent refresh-rotation races.

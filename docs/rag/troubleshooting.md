@@ -55,5 +55,31 @@ Only real, verified findings are recorded here — strictly separated into **Exi
 - **Fix:** Set `DEFAULT_LLM_MODEL = "gemini-3-flash-preview"` in `backend/src/config/rag.js` and `.env.example` (remains overridable via `GEMINI_LLM_MODEL`).
 
 ### RAG-AUDIT-004: Assistant visible label (`MissT Tutor` vs `MissT AI`) & `workspace-api.js` stale path
-- **Status:** Open (confirm before Phase 8 UI wiring)
-- **Evidence:** Repo contains `30` `MissT Tutor`, `45` `MissT AI`, `0` `MissTea`; `workspace-api.js` still lists `/api/courses` instead of `/api/study-sessions`.
+- **Status:** **Resolved (`2026-12-29`, Phase 8)** — visible assistant label locked to **`MissT Tutor`** across `misst-ai-panel.jsx` and `course-pages.jsx`; internal identifiers (`MissTAIPanel`, `/misst-ai`) left intact to avoid needless churn. *(`workspace-api.js` remains separate non-RAG tech debt.)*
+
+---
+
+## C. Live Browser Bugs Fixed During Phase 8 Review (`2026-12-29`)
+
+These 3 real bugs surfaced during live testing on `http://localhost:5173/documents/:id` and were fixed before closing Phase 8 (full walkthrough + trade-offs in [phases/phase-08-chat-and-citations.md](phases/phase-08-chat-and-citations.md#9-live-browser-fixes-2026-12-29)).
+
+### RAG-FIX-001: PDF iframe showed `InvalidJWT: "exp" claim timestamp check failed` on page jump
+- **Symptom:** Clicking `View →` on a citation (`Jumped to cited page p. 4.`) displayed raw JSON `{"statusCode":"400","error":"InvalidJWT","message":"\"exp\" claim timestamp check failed","code":"InvalidJWT"}` inside the PDF viewer.
+- **Root cause:** `SIGNED_URL_EXPIRES_SECONDS` in `backend/src/controllers/document.controller.js` was only **`60` seconds**, and `PdfViewer`'s `useEffect` only fetched on `[backendDocId, getSignedFileUrl]` — never re-checking expiry when `pageJumpNonce` remounted the iframe.
+- **Fix:** Raised `SIGNED_URL_EXPIRES_SECONDS` from `60` → **`900` (15 min)** to match the access JWT TTL, and added `expiresAt` tracking (`signedCacheRef`) in `frontend/src/components/notewise/pdf-viewer.jsx` so citation jumps and **Open PDF in new tab** automatically fetch a fresh signed URL whenever the cached link is expired or within `60s` of expiring.
+- **Why not make the Supabase bucket public?** Public URLs leak private student PDFs forever. Short-lived signed URLs + automatic refresh keep private Storage protected without breaking reading.
+- **Action needed:** Restart the backend server so `SIGNED_URL_EXPIRES_SECONDS = 900` takes effect.
+
+### RAG-FIX-002: Toolbar & Documents cards showed **`0 KB`** for real PDFs
+- **Symptom:** Uploaded PDFs displayed `0 KB` right beside the file controls even though PostgreSQL enforces `file_size > 0`.
+- **Root cause:** `public.documents.file_size` is PostgreSQL **`BIGINT` (`int8`)**, and `node-pg` returns `BIGINT` columns as JavaScript **strings** (e.g. `"248192"`) to prevent precision loss above `2^53 - 1`. `formatDocumentSize(bytes)` in `frontend/src/lib/documents-api.js` checked `typeof bytes !== 'number'` and returned `'0 KB'`.
+- **Fix:** Coerced string inputs via `Number(bytes)` with `Number.isFinite(numeric) && numeric > 0` in `formatDocumentSize()`, normalized `sizeBytes` in `toSessionDocumentEntry()`, and removed the `typeof doc.file_size === 'number'` guard inside `pdf-viewer.jsx`.
+
+### RAG-FIX-003: Console showed `401 (Unauthorized)` on `/file` and `/tutor/conversations` after idle tabs
+- **Symptom:** Opening a document after the 15-minute access JWT expired printed `401 (Unauthorized)` for parallel mount calls before the app refreshed and recovered.
+- **Root cause:** `fetchWithAuth()` in `frontend/src/lib/auth-api.js` only triggered single-flight `refreshSession()` *reactively* after the server returned HTTP `401`.
+- **Fix:** Added a lightweight client-side `isJwtExpiringSoon(token, 10)` decode hint (`exp * 1000 <= Date.now() + 10_000`) so `fetchWithAuth()` proactively refreshes via the existing single-flight lock before sending a doomed expired Bearer token. Server-side JWT verification remains the sole security authority.
+
+### Non-bugs noted from the same screenshot
+- `Failed to update QuickPro worker preference: PageWorldBridgeErr` — third-party Chrome extension script, not StudyHelp.
+- `MissT Tutor` panel off-screen — DevTools narrowed the viewport below `1080px`, triggering `@media (max-width: 1080px)` to stack `.course-split` below the PDF card.
