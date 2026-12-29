@@ -2,18 +2,20 @@ const DOCUMENTS_API_BASE = '/api/documents'
 
 /**
  * Format a byte count into a human-readable file size string.
+ * Handles string values returned by PostgreSQL BIGINT (`int8`) columns.
  *
- * @param {number} bytes
+ * @param {number | string} bytes
  * @returns {string}
  */
 export function formatDocumentSize(bytes) {
-  if (typeof bytes !== 'number' || Number.isNaN(bytes) || bytes <= 0) {
+  const numeric = typeof bytes === 'string' ? Number(bytes) : bytes
+  if (typeof numeric !== 'number' || !Number.isFinite(numeric) || numeric <= 0) {
     return '0 KB'
   }
-  if (bytes < 1024 * 1024) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  if (numeric < 1024 * 1024) {
+    return `${Math.max(1, Math.round(numeric / 1024))} KB`
   }
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${(numeric / 1024 / 1024).toFixed(1)} MB`
 }
 
 /**
@@ -26,6 +28,12 @@ export function formatDocumentSize(bytes) {
  *   file_size: number,
  *   mime_type: string,
  *   status: string,
+ *   isReprocessing?: boolean,
+ *   error_message?: string | null,
+ *   last_processing_error?: string | null,
+ *   processing_attempts?: number,
+ *   page_count?: number | null,
+ *   chunk_count?: number | null,
  *   created_at?: string,
  * }} doc
  */
@@ -39,10 +47,16 @@ export function toSessionDocumentEntry(doc) {
     type: 'PDF',
     sourceType: 'pdf',
     size: formatDocumentSize(doc.file_size),
-    sizeBytes: doc.file_size,
+    sizeBytes: Number.isFinite(Number(doc.file_size)) ? Number(doc.file_size) : 0,
     date: typeof doc.created_at === 'string' ? doc.created_at.slice(0, 10) : '',
     lastOpened: 'Not opened yet',
     status: doc.status ?? 'uploaded',
+    isReprocessing: Boolean(doc.isReprocessing || (doc.status === 'ready' && doc.processing_attempt_id)),
+    error_message: doc.error_message ?? null,
+    last_processing_error: doc.last_processing_error ?? null,
+    processing_attempts: typeof doc.processing_attempts === 'number' ? doc.processing_attempts : 0,
+    page_count: doc.page_count ?? null,
+    chunk_count: doc.chunk_count ?? null,
     uploadPending: false,
     rawText: '',
   }
@@ -119,4 +133,48 @@ export function deleteDocument(authFetch, documentId) {
   return authFetch(`${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}`, {
     method: 'DELETE',
   })
+}
+
+/**
+ * Fetch the public RAG processing status DTO for an owned document.
+ */
+export async function getDocumentStatus(authFetch, documentId) {
+  const data = await authFetch(
+    `${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}/status`,
+    { method: 'GET' },
+  )
+  return data?.document ?? null
+}
+
+/**
+ * Start initial RAG ingestion for an `uploaded` document.
+ */
+export async function processDocument(authFetch, documentId) {
+  const data = await authFetch(
+    `${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}/process`,
+    { method: 'POST' },
+  )
+  return data?.document ?? null
+}
+
+/**
+ * Retry a `failed` initial document ingestion.
+ */
+export async function retryDocument(authFetch, documentId) {
+  const data = await authFetch(
+    `${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}/retry`,
+    { method: 'POST' },
+  )
+  return data?.document ?? null
+}
+
+/**
+ * Reprocess a `ready` document while keeping existing chunks searchable until swap.
+ */
+export async function reprocessDocument(authFetch, documentId) {
+  const data = await authFetch(
+    `${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}/reprocess`,
+    { method: 'POST' },
+  )
+  return data?.document ?? null
 }

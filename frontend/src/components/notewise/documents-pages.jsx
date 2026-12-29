@@ -776,12 +776,34 @@ export function PdfStudySessionWorkspace({
   backLabel = '',
   sessionLink = null,
 }) {
+  const { documents } = useDocuments()
   const { documentSessions, setDocumentSessionTab, focusedReading, setFocusedReading } =
     useAppState()
   const [uploadOpen, setUploadOpen] = useState(false)
   const [localTab, setLocalTab] = useState('original')
+  const [pageJump, setPageJump] = useState({ page: null, nonce: 0 })
 
-  const sessionKey = activeDoc?.id || ''
+  const liveBackendDoc = activeDoc?.backendDocumentId
+    ? documents.find((d) => d.id === activeDoc.backendDocumentId)
+    : null
+  const resolvedDoc = activeDoc
+    ? {
+        ...activeDoc,
+        status: liveBackendDoc?.status ?? activeDoc.status ?? 'uploaded',
+        isReprocessing: Boolean(
+          liveBackendDoc?.isReprocessing ??
+            (liveBackendDoc?.status === 'ready' && liveBackendDoc?.processing_attempt_id) ??
+            activeDoc.isReprocessing,
+        ),
+        error_message: liveBackendDoc?.error_message ?? activeDoc.error_message ?? null,
+        last_processing_error:
+          liveBackendDoc?.last_processing_error ?? activeDoc.last_processing_error ?? null,
+        page_count: liveBackendDoc?.page_count ?? activeDoc.page_count ?? null,
+        chunk_count: liveBackendDoc?.chunk_count ?? activeDoc.chunk_count ?? null,
+      }
+    : null
+
+  const sessionKey = resolvedDoc?.id || ''
   const activeTab = sessionKey ? documentSessions?.[sessionKey]?.activeTab || 'original' : localTab
 
   function handleTabChange(nextTab) {
@@ -791,6 +813,24 @@ export function PdfStudySessionWorkspace({
       setLocalTab(nextTab)
     }
   }
+
+  function handleViewSource(src) {
+    const page = Number.isInteger(src?.pageStart)
+      ? src.pageStart
+      : Number.isInteger(src?.pageNumber)
+        ? src.pageNumber
+        : null
+    handleTabChange('original')
+    if (page) {
+      setPageJump((prev) => ({ page, nonce: prev.nonce + 1 }))
+    }
+  }
+
+  const headerStatusLabel = resolvedDoc
+    ? resolvedDoc.isReprocessing
+      ? 'reprocessing'
+      : resolvedDoc.status || 'uploaded'
+    : 'Ready'
 
   return (
     <div className="reveal">
@@ -803,9 +843,19 @@ export function PdfStudySessionWorkspace({
       <div className="course-ws-header">
         <div className="row" style={{ gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
           <h1 style={{ fontSize: 22 }} className="truncate">
-            {activeDoc ? activeDoc.name : 'Study Session'}
+            {resolvedDoc ? resolvedDoc.name : 'Study Session'}
           </h1>
-          <span className="pill">{activeDoc ? activeDoc.status || 'uploaded' : 'Ready'}</span>
+          <span
+            className={
+              headerStatusLabel === 'ready'
+                ? 'pill green'
+                : headerStatusLabel === 'processing' || headerStatusLabel === 'reprocessing'
+                  ? 'pill yellow'
+                  : 'pill'
+            }
+          >
+            {headerStatusLabel}
+          </span>
         </div>
 
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
@@ -889,7 +939,7 @@ export function PdfStudySessionWorkspace({
             })}
           </div>
 
-          {!activeDoc ? (
+          {!resolvedDoc ? (
             <EmptyState
               icon={<FileText size={24} />}
               title="Upload a PDF to start studying"
@@ -901,9 +951,13 @@ export function PdfStudySessionWorkspace({
               }
             />
           ) : activeTab === 'original' ? (
-            <PdfViewer doc={activeDoc} />
+            <PdfViewer
+              doc={resolvedDoc}
+              targetPage={pageJump.page}
+              pageJumpNonce={pageJump.nonce}
+            />
           ) : (
-            <NotesTab key={sessionKey} sessionKey={sessionKey} docName={activeDoc.name} />
+            <NotesTab key={sessionKey} sessionKey={sessionKey} docName={resolvedDoc.name} />
           )}
         </div>
 
@@ -911,10 +965,14 @@ export function PdfStudySessionWorkspace({
           <MissTAIPanel
             key={sessionKey || 'empty'}
             sessionKey={sessionKey}
-            courseName={activeDoc?.name || 'Study Session'}
-            activeDocName={activeDoc?.name || ''}
-            selectedCount={activeDoc ? 1 : 0}
+            documentId={resolvedDoc?.backendDocumentId || null}
+            documentStatus={resolvedDoc?.status || ''}
+            isReprocessing={Boolean(resolvedDoc?.isReprocessing)}
+            courseName={resolvedDoc?.name || 'Study Session'}
+            activeDocName={resolvedDoc?.name || ''}
+            selectedCount={resolvedDoc ? 1 : 0}
             totalCount={pillDocuments.length}
+            onViewSource={handleViewSource}
             onCollapse={() => setFocusedReading(true)}
           />
         ) : (

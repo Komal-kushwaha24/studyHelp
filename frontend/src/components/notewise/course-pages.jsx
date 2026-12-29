@@ -50,6 +50,7 @@ export function CourseShell({ courseId, children }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { courseContents, focusedReading, setFocusedReading } = useAppState()
+  const { documents: libraryDocuments } = useDocuments()
   const {
     studySessions,
     isLoading: sessionsLoading,
@@ -75,17 +76,40 @@ export function CourseShell({ courseId, children }) {
   const docs = useMemo(() => {
     if (!course) return []
     const backendDocs = Array.isArray(course.documents)
-      ? course.documents.filter(Boolean).map(toSessionDocumentEntry).filter(Boolean)
+      ? course.documents
+          .filter(Boolean)
+          .map((doc) => {
+            const entry = toSessionDocumentEntry(doc)
+            if (!entry) return null
+            const liveDoc = libraryDocuments.find((d) => d.id === entry.backendDocumentId)
+            return liveDoc
+              ? {
+                  ...entry,
+                  status: liveDoc.status ?? entry.status,
+                  isReprocessing: Boolean(
+                    liveDoc.isReprocessing ??
+                      (liveDoc.status === 'ready' && liveDoc.processing_attempt_id),
+                  ),
+                  error_message: liveDoc.error_message ?? entry.error_message ?? null,
+                  last_processing_error:
+                    liveDoc.last_processing_error ?? entry.last_processing_error ?? null,
+                  page_count: liveDoc.page_count ?? entry.page_count ?? null,
+                  chunk_count: liveDoc.chunk_count ?? entry.chunk_count ?? null,
+                }
+              : entry
+          })
+          .filter(Boolean)
       : []
     const pastedDocs = (courseContents[course.id]?.documents ?? []).filter(
       (item) => item && item.sourceType === 'text',
     )
     return [...backendDocs, ...pastedDocs]
-  }, [course, courseContents])
+  }, [course, courseContents, libraryDocuments])
 
   const docParam = searchParams.get('doc')
   const [manualSelectedIds, setSelectedDocumentIds] = useState(null)
   const [pendingMissTPrompt, setPendingMissTPrompt] = useState(null)
+  const [pageJump, setPageJump] = useState({ page: null, nonce: 0 })
   const [importOpen, setImportOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [editTitle, setEditTitle] = useState('')
@@ -107,9 +131,18 @@ export function CourseShell({ courseId, children }) {
   }, [manualSelectedIds, docParam, docs])
 
   const jumpToSource = useCallback(
-    ({ documentId }) => {
-      if (!course || !documentId) return
-      setSelectedDocumentIds([documentId])
+    (source) => {
+      const targetDocId = source?.documentId
+      if (!course || !targetDocId) return
+      const page = Number.isInteger(source?.pageStart)
+        ? source.pageStart
+        : Number.isInteger(source?.pageNumber)
+          ? source.pageNumber
+          : null
+      setSelectedDocumentIds([targetDocId])
+      if (page) {
+        setPageJump((prev) => ({ page, nonce: prev.nonce + 1 }))
+      }
       if (!pathname.endsWith('/original')) {
         navigate(`/courses/${encodeURIComponent(course.id)}/original`)
       }
@@ -133,11 +166,12 @@ export function CourseShell({ courseId, children }) {
       docs,
       selectedDocumentIds,
       setSelectedDocumentIds,
+      pageJump,
       jumpToSource,
       askMissT,
       openImportModal: () => setImportOpen(true),
     }),
-    [course, docs, selectedDocumentIds, jumpToSource, askMissT],
+    [course, docs, selectedDocumentIds, pageJump, jumpToSource, askMissT],
   )
 
   if (sessionsLoading && !course) {
@@ -251,7 +285,7 @@ export function CourseShell({ courseId, children }) {
               onClick={() => setFocusedReading((prev) => !prev)}
             >
               {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
-              <span>{focusedReading ? 'Show MissT AI' : 'Hide MissT AI'}</span>
+              <span>{focusedReading ? 'Show MissT Tutor' : 'Hide MissT Tutor'}</span>
             </button>
             <button
               type="button"
@@ -331,6 +365,9 @@ export function CourseShell({ courseId, children }) {
             <MissTAIPanel
               key={activeSessionKey}
               sessionKey={activeSessionKey}
+              documentId={activeDoc?.backendDocumentId || null}
+              documentStatus={activeDoc?.status || ''}
+              isReprocessing={Boolean(activeDoc?.isReprocessing)}
               courseName={course.title}
               activeDocName={activeDoc?.name || ''}
               selectedCount={selectedDocumentIds.length}
@@ -453,7 +490,7 @@ export function CourseShell({ courseId, children }) {
 }
 
 export function OriginalContentTab() {
-  const { docs, selectedDocumentIds, setSelectedDocumentIds, openImportModal } =
+  const { docs, selectedDocumentIds, setSelectedDocumentIds, pageJump, openImportModal } =
     useCourseWorkspace()
 
   if (docs.length === 0) {
@@ -479,7 +516,13 @@ export function OriginalContentTab() {
         : null
 
   if (activeDoc) {
-    return <PdfViewer doc={activeDoc} />
+    return (
+      <PdfViewer
+        doc={activeDoc}
+        targetPage={pageJump?.page ?? null}
+        pageJumpNonce={pageJump?.nonce ?? 0}
+      />
+    )
   }
 
   return (

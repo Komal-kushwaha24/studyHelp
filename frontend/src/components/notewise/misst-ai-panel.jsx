@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowUp,
   ChevronDown,
   ChevronUp,
@@ -11,8 +12,17 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
+import {
+  createTutorConversation,
+  deleteTutorConversation,
+  getTutorMessages,
+  listTutorConversations,
+  sendTutorMessage,
+} from '@/lib/tutor-api'
 import { useAppState } from './app-state'
+import { useAuth } from './auth-context'
 
 const INITIAL_STATEMENTS = [
   'Summarize key concepts from this PDF',
@@ -21,10 +31,22 @@ const INITIAL_STATEMENTS = [
   'Create 5 quick revision questions',
 ]
 
+function formatPageRange(src) {
+  const start = Number.isInteger(src?.pageStart)
+    ? src.pageStart
+    : Number.isInteger(src?.pageNumber)
+      ? src.pageNumber
+      : null
+  const end = Number.isInteger(src?.pageEnd) ? src.pageEnd : start
+  if (!start) return ''
+  if (end && end > start) return `p. ${start}-${end}`
+  return `p. ${start}`
+}
+
 /**
- * Reusable citation display component for MissT AI.
+ * Reusable citation display component for MissT Tutor.
  * Strictly renders ONLY verified sources returned by the backend RAG API
- * (`{ documentId, documentName, pageNumber, excerpt }`). Never invents citations.
+ * (`{ documentId, documentName, pageNumber, pageStart, pageEnd, excerpt }`).
  */
 export function SourceCitations({ sources = [], onViewSource }) {
   const [open, setOpen] = useState(true)
@@ -48,39 +70,46 @@ export function SourceCitations({ sources = [], onViewSource }) {
 
       {open && (
         <div className="source-cite-list">
-          {sources.map((src, idx) => (
-            <div key={`${src.documentId}-${src.pageNumber ?? idx}-${idx}`} className="source-cite-row">
-              <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ minWidth: 0, flex: '1 1 130px' }}>
-                  <div className="tiny truncate" style={{ fontWeight: 700 }}>
-                    {src.documentName}
-                    {src.pageNumber ? ` · p. ${src.pageNumber}` : ''}
+          {sources.map((src, idx) => {
+            const pageLabel = formatPageRange(src)
+            return (
+              <div
+                key={`${src.chunkId || src.documentId}-${src.pageNumber ?? idx}-${idx}`}
+                className="source-cite-row"
+              >
+                <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ minWidth: 0, flex: '1 1 130px' }}>
+                    <div className="tiny truncate" style={{ fontWeight: 700 }}>
+                      {src.citationId ? `[${src.citationId}] ` : ''}
+                      {src.documentName}
+                      {pageLabel ? ` · ${pageLabel}` : ''}
+                    </div>
+                    {src.excerpt && (
+                      <button
+                        type="button"
+                        className="source-excerpt-toggle"
+                        onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
+                      >
+                        {expandedIdx === idx ? 'Hide excerpt' : 'Show excerpt'}
+                      </button>
+                    )}
                   </div>
-                  {src.excerpt && (
+                  {onViewSource && (
                     <button
                       type="button"
-                      className="source-excerpt-toggle"
-                      onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
+                      className="source-view-btn"
+                      onClick={() => onViewSource(src)}
                     >
-                      {expandedIdx === idx ? 'Hide excerpt' : 'Show excerpt'}
+                      View →
                     </button>
                   )}
                 </div>
-                {onViewSource && (
-                  <button
-                    type="button"
-                    className="source-view-btn"
-                    onClick={() => onViewSource(src)}
-                  >
-                    View →
-                  </button>
+                {expandedIdx === idx && src.excerpt && (
+                  <p className="source-excerpt-box tiny muted">{src.excerpt}</p>
                 )}
               </div>
-              {expandedIdx === idx && src.excerpt && (
-                <p className="source-excerpt-box tiny muted">{src.excerpt}</p>
-              )}
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>
@@ -88,15 +117,17 @@ export function SourceCitations({ sources = [], onViewSource }) {
 }
 
 /**
- * Persistent right-side MissT Tutor panel (document-grounded RAG assistant UI).
+ * Persistent right-side MissT Tutor panel (document-grounded RAG assistant).
  *
- * Strictly FRONTEND ONLY:
- * - Persists chat history per `sessionKey` (one session per PDF) in frontend state so
- *   switching PDFs in sidebar Recents restores everything done in each session.
- * - Shows initial welcome statements & clickable starter prompts when a session is fresh.
+ * - When `documentId` is a real uploaded PDF UUID, connects to `/api/tutor/*`
+ *   for persistent conversations, verified citations, and honest refusals.
+ * - Falls back to local placeholder mode only for non-uploaded text entries.
  */
 export function MissTAIPanel({
   sessionKey = '',
+  documentId = null,
+  documentStatus = '',
+  isReprocessing = false,
   courseName = '',
   activeDocName = '',
   selectedCount = 0,
@@ -106,33 +137,152 @@ export function MissTAIPanel({
   pendingPrompt,
   onConsumePendingPrompt,
 }) {
+  const { authFetch } = useAuth()
   const {
     documentSessions,
     appendDocumentSessionMessage,
     clearDocumentSessionMessages,
   } = useAppState()
+
+  const hasBackendDoc = Boolean(documentId)
+  const isDocReady = !hasBackendDoc || documentStatus === 'ready'
+
+  // Backend conversation & message state keyed by `documentId` to avoid cross-PDF flashes.
+  const [convState, setConvState] = useState({
+    docId: null,
+    items: [],
+    activeId: null,
+    draftNew: false,
+    loading: false,
+    error: '',
+  })
+  const [msgState, setMsgState] = useState({
+    convId: null,
+    items: [],
+    loading: false,
+    error: '',
+  })
   const [localMessages, setLocalMessages] = useState([])
   const [input, setInput] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
   const [showHistory, setShowHistory] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [busyDeleteId, setBusyDeleteId] = useState(null)
   const endRef = useRef(null)
   const timerRef = useRef(null)
   const msgCounterRef = useRef(0)
 
+  const currentConversations = useMemo(
+    () => (hasBackendDoc && convState.docId === documentId ? convState.items : []),
+    [convState.docId, convState.items, documentId, hasBackendDoc],
+  )
+  const activeConversationId =
+    hasBackendDoc && convState.docId === documentId && !convState.draftNew
+      ? convState.activeId
+      : null
+  const isLoadingConversations =
+    hasBackendDoc && (convState.docId !== documentId || convState.loading)
+  const isLoadingMessages =
+    hasBackendDoc &&
+    Boolean(activeConversationId) &&
+    (msgState.convId !== activeConversationId || msgState.loading)
+
   const messages = useMemo(() => {
+    if (hasBackendDoc) {
+      if (!activeConversationId) return []
+      return msgState.convId === activeConversationId ? msgState.items : []
+    }
     if (sessionKey) {
       return documentSessions?.[sessionKey]?.messages ?? []
     }
     return localMessages
-  }, [documentSessions, localMessages, sessionKey])
+  }, [
+    activeConversationId,
+    documentSessions,
+    hasBackendDoc,
+    localMessages,
+    msgState.convId,
+    msgState.items,
+    sessionKey,
+  ])
 
   const composerValue = input || pendingPrompt || ''
   const scopeLabel = activeDocName || courseName || 'this PDF'
+  const visibleError =
+    sendError ||
+    (hasBackendDoc && convState.docId === documentId ? convState.error : '') ||
+    (hasBackendDoc && activeConversationId && msgState.convId === activeConversationId
+      ? msgState.error
+      : '')
+
+  // Load persisted conversations whenever the active backend PDF changes.
+  useEffect(() => {
+    if (!hasBackendDoc) return undefined
+    let active = true
+
+    listTutorConversations(authFetch, documentId)
+      .then((items) => {
+        if (!active) return
+        setConvState({
+          docId: documentId,
+          items,
+          activeId: items[0]?.id ?? null,
+          draftNew: false,
+          loading: false,
+          error: '',
+        })
+      })
+      .catch((err) => {
+        if (!active) return
+        setConvState({
+          docId: documentId,
+          items: [],
+          activeId: null,
+          draftNew: false,
+          loading: false,
+          error: err?.message || 'Unable to load conversation history.',
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authFetch, documentId, hasBackendDoc])
+
+  // Load persisted messages whenever the selected backend conversation changes.
+  useEffect(() => {
+    if (!hasBackendDoc || !activeConversationId) return undefined
+    let active = true
+
+    getTutorMessages(authFetch, activeConversationId)
+      .then(({ messages: loadedMessages }) => {
+        if (!active) return
+        setMsgState({
+          convId: activeConversationId,
+          items: loadedMessages,
+          loading: false,
+          error: '',
+        })
+      })
+      .catch((err) => {
+        if (!active) return
+        setMsgState({
+          convId: activeConversationId,
+          items: [],
+          loading: false,
+          error: err?.message || 'Unable to load messages for this conversation.',
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [activeConversationId, authFetch, hasBackendDoc])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length, loading])
+  }, [messages.length, sending])
 
   useEffect(() => {
     return () => {
@@ -140,7 +290,7 @@ export function MissTAIPanel({
     }
   }, [])
 
-  function pushMessage(message) {
+  function pushLocalMessage(message) {
     if (sessionKey) {
       appendDocumentSessionMessage(sessionKey, message)
     } else {
@@ -148,10 +298,20 @@ export function MissTAIPanel({
     }
   }
 
-  function handleResetConversation() {
+  function handleNewConversation() {
     if (timerRef.current) window.clearTimeout(timerRef.current)
-    setLoading(false)
-    if (sessionKey) {
+    setSending(false)
+    setSendError('')
+    if (hasBackendDoc) {
+      setConvState((prev) => ({
+        docId: documentId,
+        items: prev.docId === documentId ? prev.items : [],
+        activeId: null,
+        draftNew: true,
+        loading: false,
+        error: '',
+      }))
+    } else if (sessionKey) {
       clearDocumentSessionMessages(sessionKey)
     } else {
       setLocalMessages([])
@@ -159,33 +319,185 @@ export function MissTAIPanel({
     setShowHistory(false)
   }
 
-  function sendUiMessage(rawText) {
-    const text = rawText.trim()
-    if (!text || loading) return
+  function handleSelectConversation(convId) {
+    setSendError('')
+    setConvState((prev) => ({
+      ...prev,
+      activeId: convId,
+      draftNew: false,
+    }))
+    setShowHistory(false)
+  }
 
+  async function handleDeleteConversation(convId) {
+    if (!convId || busyDeleteId) return
+    setBusyDeleteId(convId)
+    setSendError('')
+    try {
+      await deleteTutorConversation(authFetch, convId)
+      setConvState((prev) => {
+        if (prev.docId !== documentId) return prev
+        const remaining = prev.items.filter((item) => item.id !== convId)
+        const nextActiveId =
+          prev.activeId === convId ? remaining[0]?.id ?? null : prev.activeId
+        return {
+          ...prev,
+          items: remaining,
+          activeId: nextActiveId,
+          draftNew: false,
+        }
+      })
+    } catch (err) {
+      setSendError(err?.message || 'Unable to delete conversation.')
+    } finally {
+      setBusyDeleteId(null)
+    }
+  }
+
+  async function sendBackendMessage(text) {
+    if (!isDocReady || sending) return
+    setSending(true)
+    setSendError('')
+    setInput('')
+    if (pendingPrompt) onConsumePendingPrompt?.()
+
+    let targetConvId = activeConversationId
+    let tempUserId = null
+
+    try {
+      if (!targetConvId) {
+        const created = await createTutorConversation(authFetch, { documentId })
+        if (!created?.id) {
+          throw new Error('Could not start a new MissT Tutor conversation.')
+        }
+        targetConvId = created.id
+        setConvState((prev) => ({
+          docId: documentId,
+          items: [created, ...(prev.docId === documentId ? prev.items.filter((c) => c.id !== created.id) : [])],
+          activeId: created.id,
+          draftNew: false,
+          loading: false,
+          error: '',
+        }))
+        setMsgState({
+          convId: targetConvId,
+          items: [],
+          loading: false,
+          error: '',
+        })
+      }
+
+      msgCounterRef.current += 1
+      tempUserId = `temp-u-${msgCounterRef.current}`
+      const tempUserMsg = {
+        id: tempUserId,
+        conversationId: targetConvId,
+        role: 'user',
+        text,
+        sources: [],
+      }
+      setMsgState((prev) => ({
+        convId: targetConvId,
+        items: [...(prev.convId === targetConvId ? prev.items : []), tempUserMsg],
+        loading: false,
+        error: '',
+      }))
+
+      const data = await sendTutorMessage(authFetch, targetConvId, text)
+      const persistedUser = data?.userMessage ?? tempUserMsg
+      const persistedAssistant = data?.assistantMessage ?? null
+
+      setMsgState((prev) => {
+        if (prev.convId !== targetConvId) return prev
+        const withoutTemp = prev.items.filter((m) => m.id !== tempUserId)
+        return {
+          convId: targetConvId,
+          items: persistedAssistant
+            ? [...withoutTemp, persistedUser, persistedAssistant]
+            : [...withoutTemp, persistedUser],
+          loading: false,
+          error: '',
+        }
+      })
+
+      if (data?.conversation?.id) {
+        setConvState((prev) => {
+          if (prev.docId !== documentId) return prev
+          const existing = prev.items.find((c) => c.id === data.conversation.id)
+          const updatedItem = {
+            ...(existing || {}),
+            ...data.conversation,
+            messageCount:
+              typeof existing?.messageCount === 'number'
+                ? existing.messageCount + 2
+                : 2,
+          }
+          return {
+            ...prev,
+            items: [
+              updatedItem,
+              ...prev.items.filter((c) => c.id !== data.conversation.id),
+            ],
+          }
+        })
+      }
+    } catch (err) {
+      if (tempUserId) {
+        setMsgState((prev) =>
+          prev.convId === targetConvId
+            ? { ...prev, items: prev.items.filter((m) => m.id !== tempUserId) }
+            : prev,
+        )
+      }
+      setInput(text)
+      setSendError(err?.message || 'MissT Tutor could not answer right now. Please try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function sendLocalPlaceholder(text) {
     msgCounterRef.current += 1
-    pushMessage({
+    pushLocalMessage({
       id: `u-${sessionKey || 'local'}-${msgCounterRef.current}`,
       role: 'user',
       text,
     })
     setInput('')
     if (pendingPrompt) onConsumePendingPrompt?.()
-    setLoading(true)
+    setSending(true)
 
-    // Brief UI loading state to demonstrate chat interaction; returns an explicit placeholder only.
     timerRef.current = window.setTimeout(() => {
       msgCounterRef.current += 1
-      pushMessage({
+      pushLocalMessage({
         id: `a-${sessionKey || 'local'}-${msgCounterRef.current}`,
         role: 'assistant',
         isPlaceholder: true,
-        text: `Frontend UI only: once the backend RAG pipeline is connected, MissT Tutor will answer "${text}" strictly from ${scopeLabel} with verified page citations.`,
+        text: `Upload a PDF and process it so MissT Tutor can answer "${text}" strictly from verified document pages.`,
         sources: [],
       })
-      setLoading(false)
-    }, 450)
+      setSending(false)
+    }, 350)
   }
+
+  function handleSend(rawText) {
+    const text = rawText.trim()
+    if (!text || sending) return
+    if (hasBackendDoc) {
+      sendBackendMessage(text)
+    } else {
+      sendLocalPlaceholder(text)
+    }
+  }
+
+  const notReadyNotice =
+    hasBackendDoc && !isDocReady
+      ? documentStatus === 'processing'
+        ? 'This PDF is still being indexed. MissT Tutor will unlock automatically once ready.'
+        : documentStatus === 'failed'
+          ? 'Processing failed for this PDF. Click Retry in the PDF toolbar to index it.'
+          : 'Click Process PDF in the PDF toolbar to index this document before asking questions.'
+      : ''
 
   return (
     <aside
@@ -220,7 +532,7 @@ export function MissTAIPanel({
             className="icon-button"
             style={{ width: 28, height: 28 }}
             aria-label="Conversation history"
-            title="Session summary"
+            title="Conversation history"
             onClick={() => setShowHistory((prev) => !prev)}
           >
             <History size={14} />
@@ -229,9 +541,9 @@ export function MissTAIPanel({
             type="button"
             className="icon-button"
             style={{ width: 28, height: 28 }}
-            aria-label="Clear session chat"
-            title="Clear chat"
-            onClick={handleResetConversation}
+            aria-label={hasBackendDoc ? 'New conversation' : 'Clear session chat'}
+            title={hasBackendDoc ? 'New conversation' : 'Clear chat'}
+            onClick={handleNewConversation}
           >
             <Plus size={14} />
           </button>
@@ -262,68 +574,190 @@ export function MissTAIPanel({
 
       {showHistory && (
         <div className="misst-history">
-          <div className="tiny muted" style={{ fontWeight: 700, marginBottom: 4 }}>
-            Active PDF session
+          <div className="tiny muted" style={{ fontWeight: 700, marginBottom: 6 }}>
+            {hasBackendDoc ? 'Saved conversations' : 'Active PDF session'}
           </div>
-          <p className="tiny muted">
-            Chat messages and generated notes for <strong>{scopeLabel}</strong> are saved in this
-            session whenever you switch PDFs in Recents ({messages.length} message
-            {messages.length === 1 ? '' : 's'}).
-          </p>
+          {hasBackendDoc ? (
+            currentConversations.length === 0 ? (
+              <p className="tiny muted">No saved conversations for this PDF yet.</p>
+            ) : (
+              <div className="stack" style={{ gap: 6 }}>
+                {currentConversations.map((conv) => {
+                  const isActive = conv.id === activeConversationId
+                  return (
+                    <div
+                      key={conv.id}
+                      className="between"
+                      style={{
+                        gap: 6,
+                        padding: '6px 8px',
+                        borderRadius: 8,
+                        background: isActive ? 'var(--lavender)' : 'var(--card)',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          textAlign: 'left',
+                          border: 0,
+                          background: 'transparent',
+                          color: 'inherit',
+                          padding: 0,
+                        }}
+                        onClick={() => handleSelectConversation(conv.id)}
+                      >
+                        <div className="tiny truncate" style={{ fontWeight: 600 }}>
+                          {conv.title}
+                        </div>
+                        {typeof conv.messageCount === 'number' && (
+                          <div className="tiny muted">
+                            {conv.messageCount} message{conv.messageCount === 1 ? '' : 's'}
+                          </div>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        style={{ width: 24, height: 24 }}
+                        aria-label={`Delete conversation ${conv.title}`}
+                        disabled={busyDeleteId === conv.id}
+                        onClick={() => handleDeleteConversation(conv.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          ) : (
+            <p className="tiny muted">
+              Local notes for <strong>{scopeLabel}</strong> stay in this session ({messages.length}{' '}
+              message{messages.length === 1 ? '' : 's'}). Upload a PDF to save AI chats in PostgreSQL.
+            </p>
+          )}
+        </div>
+      )}
+
+      {visibleError && (
+        <div
+          className="tiny"
+          role="alert"
+          style={{
+            margin: '10px 14px 0',
+            padding: '8px 10px',
+            borderRadius: 8,
+            background: 'var(--yellow-bg)',
+            border: '1px solid color-mix(in srgb, var(--yellow) 45%, transparent)',
+          }}
+        >
+          {visibleError}
+        </div>
+      )}
+
+      {notReadyNotice && (
+        <div
+          className="tiny"
+          style={{
+            margin: '10px 14px 0',
+            padding: '8px 10px',
+            borderRadius: 8,
+            background: 'var(--lavender)',
+            color: 'var(--foreground)',
+          }}
+        >
+          {notReadyNotice}
+        </div>
+      )}
+
+      {isReprocessing && isDocReady && (
+        <div className="tiny muted" style={{ padding: '6px 14px 0' }}>
+          Reprocessing in background — answers currently use your last ready version.
         </div>
       )}
 
       <div className="misst-messages">
-        {/* Initial greeting & starter prompts greet the user on fresh sessions */}
-        {messages.length === 0 ? (
+        {isLoadingConversations || isLoadingMessages ? (
+          <div className="misst-bubble assistant row" role="status" style={{ gap: 8 }}>
+            <span className="sh-typing-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="tiny muted">Loading conversation...</span>
+          </div>
+        ) : messages.length === 0 ? (
           <div className="stack" style={{ gap: 10 }}>
             <div className="misst-bubble assistant stack" style={{ gap: 6, maxWidth: '100%' }}>
               <strong className="small">Hi! I&apos;m MissT Tutor</strong>
               <p className="small muted">
-                Ask any question about <strong>{scopeLabel}</strong> or choose an initial prompt
-                below to get started.
+                Ask any question about <strong>{scopeLabel}</strong> and I&apos;ll answer strictly
+                from its pages with verified citations.
               </p>
               <ul className="tiny muted" style={{ paddingLeft: 16, margin: 0, display: 'grid', gap: 4 }}>
                 <li>Get concise topic explanations and step-by-step breakdowns.</li>
-                <li>Review key definitions, concepts, and exam-style questions.</li>
+                <li>Jump straight to cited PDF pages with one click.</li>
               </ul>
             </div>
 
-            <div className="stack" style={{ gap: 6 }}>
-              <span className="tiny muted" style={{ fontWeight: 700, paddingLeft: 2 }}>
-                Try asking:
-              </span>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {INITIAL_STATEMENTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    className="misst-chip"
-                    onClick={() => sendUiMessage(prompt)}
-                  >
-                    {prompt}
-                  </button>
-                ))}
+            {isDocReady && (
+              <div className="stack" style={{ gap: 6 }}>
+                <span className="tiny muted" style={{ fontWeight: 700, paddingLeft: 2 }}>
+                  Try asking:
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {INITIAL_STATEMENTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="misst-chip"
+                      disabled={sending}
+                      onClick={() => handleSend(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         ) : (
-          messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`misst-bubble ${msg.role === 'user' ? 'user' : msg.isPlaceholder ? 'refusal' : 'assistant'}`}
-            >
-              <p className="small" style={{ whiteSpace: 'pre-wrap' }}>
-                {msg.text}
-              </p>
-              {msg.role === 'assistant' && msg.sources?.length > 0 && (
-                <SourceCitations sources={msg.sources} onViewSource={onViewSource} />
-              )}
-            </div>
-          ))
+          messages.map((msg) => {
+            const isRefusal = Boolean(msg.insufficientContext || msg.isPlaceholder)
+            const msgText = msg.text ?? msg.content ?? ''
+            const showUngroundedNote =
+              msg.role === 'assistant' &&
+              Boolean(msg.ungroundedWarning) &&
+              !isRefusal
+
+            return (
+              <div
+                key={msg.id}
+                className={`misst-bubble ${
+                  msg.role === 'user' ? 'user' : isRefusal ? 'refusal' : 'assistant'
+                }`}
+              >
+                <p className="small" style={{ whiteSpace: 'pre-wrap' }}>
+                  {msgText}
+                </p>
+                {showUngroundedNote && (
+                  <p className="tiny muted row" style={{ gap: 5, marginTop: 8 }}>
+                    <AlertTriangle size={12} />
+                    <span>No verified page citations matched — double-check against the PDF.</span>
+                  </p>
+                )}
+                {msg.role === 'assistant' && msg.sources?.length > 0 && (
+                  <SourceCitations sources={msg.sources} onViewSource={onViewSource} />
+                )}
+              </div>
+            )
+          })
         )}
 
-        {loading && (
+        {sending && (
           <div className="misst-bubble assistant row" role="status" aria-live="polite" style={{ gap: 8 }}>
             <span className="sh-typing-dots" aria-hidden="true">
               <span />
@@ -340,13 +774,14 @@ export function MissTAIPanel({
         className="misst-composer"
         onSubmit={(e) => {
           e.preventDefault()
-          sendUiMessage(composerValue)
+          handleSend(composerValue)
         }}
       >
         <input
           className="misst-input"
           aria-label="Ask MissT Tutor"
-          placeholder="Ask AI assistant..."
+          placeholder={isDocReady ? 'Ask MissT Tutor...' : 'Process this PDF to ask questions'}
+          disabled={!isDocReady || sending}
           value={composerValue}
           onChange={(e) => {
             setInput(e.target.value)
@@ -357,13 +792,15 @@ export function MissTAIPanel({
           type="submit"
           className="misst-send"
           aria-label="Send message"
-          disabled={!composerValue.trim() || loading}
+          disabled={!isDocReady || !composerValue.trim() || sending}
         >
           <ArrowUp size={16} />
         </button>
       </form>
       <div className="tiny muted" style={{ padding: '0 14px 10px', textAlign: 'center' }}>
-        Session chat saved locally · Backend RAG connects next
+        {hasBackendDoc
+          ? 'Answers grounded in your PDF · History saved'
+          : 'Local session only · Upload a PDF for AI Q&A'}
       </div>
     </aside>
   )

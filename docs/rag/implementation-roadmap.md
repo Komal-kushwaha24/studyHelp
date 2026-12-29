@@ -1,6 +1,6 @@
 # StudyHelp — Revised Basic RAG Implementation Roadmap
 
-**Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Status:** **PLANNING ONLY — NO RAG CODE IMPLEMENTED**
+**Baseline:** `main` @ `6aa3796` (`2026-12-28`) · **Status:** **Phases 1–8 Completed & Verified (`2026-12-29`) — Phase 9 Pending**
 
 ## Track A — Existing Backend Maintenance Recommendations (Separate from RAG!)
 
@@ -28,7 +28,7 @@
 | Phase 5 | PostgreSQL + `pgvector` Schema (Exact-First, Composite FKs, Lease Columns) | **Completed & live DB verified (`2026-12-29`)** — [phase-05-pgvector.md](phases/phase-05-pgvector.md) | Live DB verified + Phase 4 |
 | Phase 6 | Safe Ingestion State Machine, Heartbeat Lease & Exact Cosine Retrieval | **Completed (`176/176` tests + `8/8` live DB checks, `2026-12-29`)** — [phase-06-retrieval.md](phases/phase-06-retrieval.md) | Phases 1–5 |
 | Phase 7 | Grounded Context Builder, Generation & Citation Provenance Validator | **Completed & live-verified (`181/181` tests, `2026-12-29`)** — [phase-07-generation.md](phases/phase-07-generation.md) | Phase 6 |
-| Phase 8 | Composite-FK Chat History, Citations & Frontend Wiring | Not started | Phase 7 + label confirmation |
+| Phase 8 | Composite-FK Chat History, Citations & Frontend Wiring | **Completed & live-DB verified (`182/182` backend + `4/4` DB + frontend lint/build, `2026-12-29`)** — [phase-08-chat-and-citations.md](phases/phase-08-chat-and-citations.md) | Phase 7 + `MissT Tutor` confirmed |
 | Phase 9 | Integration Tests, Exact-vs-HNSW Benchmark, Faithfulness & Security Eval | Not started | Phase 8 |
 
 ---
@@ -84,14 +84,13 @@
 - **Verified:** `backend npm test` passed **`181 / 181`** (`0` fail); live `gemini-3-flash-preview` smoke test passed grounded `[C1]` citation, resisted embedded `HACKED [C99]` prompt injection (`hasHacked: false`, `dropped: []`), and refused off-syllabus Olympics question (`insufficient: true`).
 - **Docs:** [phase-07-generation.md](phases/phase-07-generation.md), `ADR-007` marked **Accepted & Live-Verified**.
 
-### Phase 8 — Composite-FK Chat History, Citations & Frontend Wiring
-- **Objective:** Persist conversations & messages with composite ownership FKs, expose `/api/tutor/*`, and connect existing `MissTAIPanel` + `SourceCitations` + `PdfViewer` status/retry/reprocess controls without redesigning theme.
-- **Tasks:**
-  1. Migration `supabase/migrations/<ts>_create_tutor_tables.sql`: `tutor_conversations` (`UNIQUE (user_id, id)`, composite FK `(user_id, document_id)`), `tutor_messages` (composite FK `(user_id, conversation_id) ON DELETE CASCADE`, `sources jsonb`, `insufficient_context`, RLS enabled).
-  2. `tutor.repository.js`, `tutor.schema.js`, `rag.controller.js`, `tutor.routes.js` (rate-limited `/messages`), mount `/api/tutor` in `server.js`.
-  3. Frontend: `documents-api.js` (`process`, `retry`, `reprocess`, `status`), `tutor-api.js`, wire `documents-context.jsx`, `pdf-viewer.jsx` (`#page=N` jump + status/reprocess/retry), `misst-ai-panel.jsx` (replace L183 echo; update visible label per confirmation).
-  4. Tests: cross-user message insert blocked by DB composite FK, cross-user HTTP `404`, cascade delete, reload persistence, frontend `lint` + `build`.
-- **Docs:** `docs/rag/phases/phase-08-chat-and-citations.md`, mark `ADR-008` Accepted.
+### Phase 8 — Composite-FK Chat History, Citations & Frontend Wiring *(Completed & Live-DB Verified `2026-12-29`)*
+- **Implemented:**
+  - Migration [20261229184000_create_tutor_tables.sql](../../supabase/migrations/20261229184000_create_tutor_tables.sql): `tutor_conversations` (`UNIQUE (user_id, id)`, composite FK `(user_id, document_id) ON DELETE CASCADE`), `tutor_messages` (composite FK `(user_id, conversation_id) ON DELETE CASCADE`, `sources jsonb` array check, `insufficient_context`, `ungrounded_warning`, RLS enabled `0` policies).
+  - Backend: [tutor.repository.js](../../backend/src/repositories/tutor.repository.js), [tutor.schema.js](../../backend/src/validation/tutor.schema.js), [rag.controller.js](../../backend/src/controllers/rag.controller.js), [tutor.routes.js](../../backend/src/routes/tutor.routes.js) (`20 req/min` rate limit on `/messages`), mounted at `/api/tutor` in [server.js](../../backend/src/server.js); [tutor-api.test.js](../../backend/test/tutor-api.test.js).
+  - Frontend (React JS/JSX, visible label kept **`MissT Tutor`**): [tutor-api.js](../../frontend/src/lib/tutor-api.js), updated [documents-api.js](../../frontend/src/lib/documents-api.js), [documents-context.jsx](../../frontend/src/components/notewise/documents-context.jsx), [pdf-viewer.jsx](../../frontend/src/components/notewise/pdf-viewer.jsx) (`Process PDF` / `Retry` / `Reprocess`, 3s polling while active, `#page=N` jump), [misst-ai-panel.jsx](../../frontend/src/components/notewise/misst-ai-panel.jsx), [documents-pages.jsx](../../frontend/src/components/notewise/documents-pages.jsx), [course-pages.jsx](../../frontend/src/components/notewise/course-pages.jsx).
+- **Verified:** Live DB rolled-back checks **`4 / 4`** (`crossUserConvBlocked`, `crossUserMessageBlocked`, `nonArraySourcesBlocked`, `cascadeDeleteDocToChat`, RLS `true`/`0` policies, `0` residual rows); backend `npm test` **`182 / 182`** (`5.27s`); frontend `npm run lint` exit `0` & `npm run build` exit `0` (`5.09s`).
+- **Docs:** [phase-08-chat-and-citations.md](phases/phase-08-chat-and-citations.md), `ADR-008` marked **Accepted & Live-DB Verified**.
 
 ### Phase 9 — Integration Testing, Exact-vs-HNSW Benchmark & Evaluation
 - **Objective:** Measure real retrieval quality, **answer faithfulness**, prompt-injection resilience, and exact-vs-HNSW latency/recall on realistic textbook PDFs.

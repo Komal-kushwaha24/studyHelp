@@ -5,6 +5,7 @@ import { ragConfig } from "./config/rag.js";
 import authRoutes from "./routes/auth.routes.js";
 import documentRoutes from "./routes/document.routes.js";
 import studySessionRoutes from "./routes/studySession.routes.js";
+import tutorRoutes from "./routes/tutor.routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { ingestionService } from "./services/rag/ingestion.service.js";
 
@@ -23,6 +24,7 @@ app.use(express.json());
 app.use("/api/auth", authRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/study-sessions", studySessionRoutes);
+app.use("/api/tutor", tutorRoutes);
 app.use("/api", (req, res) => {
   res.status(404).json({
     success: false,

@@ -1,10 +1,11 @@
 # StudyHelp RAG — Test Strategy
 
-**Executed Baseline (`2026-12-29`, after Phase 7):**
-- `cd backend && npm test`: **EXECUTED — `181 / 181` passed (`0` fail, `5.68s`)** *(140 existing + 8 P1 + 7 P2 + 7 P3 + 7 P4 + 7 P6 + 5 P7).*
+**Executed Baseline (`2026-12-29`, after Phase 8):**
+- `Push-Location backend; npm test; Pop-Location`: **EXECUTED — `182 / 182` passed (`0` fail, `5.27s`)** *(140 existing + 8 P1 + 7 P2 + 7 P3 + 7 P4 + 7 P6 + 5 P7 + 1 P8 multi-assertion API suite).*
 - Live Gemini smoke tests: **Phase 4 (`gemini-embedding-001` `1536` dims)** + **Phase 7 (`gemini-3-flash-preview` grounded `[C1]`, injection resistance, honest refusal)** **passed**.
-- Live Supabase PostgreSQL checks (rolled-back tx): **Phase 5 (`7 / 7`)** + **Phase 6 (`8 / 8`)** **passed**.
-- **Phases 8–9 tests below:** **PLANNED — NOT EXECUTED YET**.
+- Live Supabase PostgreSQL checks (rolled-back tx): **Phase 5 (`7 / 7`)** + **Phase 6 (`8 / 8`)** + **Phase 8 (`4 / 4`)** **passed**.
+- Frontend checks (`Push-Location frontend; npm run lint; npm run build; Pop-Location`): **EXECUTED — ESLint exit `0` (`0` errors, `0` warnings) & Vite build exit `0` (`5.09s`, `626.10 kB`)**.
+- **Phase 9 tests below:** **PLANNED — NOT EXECUTED YET**.
 
 Never mix planned tests with executed results. Mark `[x]` only after running the command and recording the real pass/fail count.
 
@@ -28,9 +29,10 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 
 ### 3. Database Ownership & Composite FKs (Phases 5 & 8, DB Integration)
 - [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Inserting `document_chunks` with `(userB, docA)` rejected by composite FK (`23503`).
-- [ ] *Planned (Phase 8):* Inserting `tutor_conversations` with `(userB, docA)` rejected by composite FK.
-- [ ] *Planned (Phase 8):* Inserting `tutor_messages` with `(userB, conversationA)` rejected by composite FK.
-- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx — chunks only; tutor tables in Phase 8):* Deleting a document cascades `document_chunks` (both live and staged rows).
+- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Inserting `tutor_conversations` with `(userB, docA)` rejected by composite FK (`crossUserConvBlocked: true`).
+- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Inserting `tutor_messages` with `(userB, conversationA)` rejected by composite FK (`crossUserMessageBlocked: true`), and non-array `sources` rejected (`nonArraySourcesBlocked: true`).
+- [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Deleting a document cascades `document_chunks` (live + staged) AND `tutor_conversations` + `tutor_messages` (`cascadeDeleteDocToChat: true`).
+- [x] *Executed (`2026-12-29`, `tutor-api.test.js`):* `/api/tutor/*` enforces `401` unauth, `400` invalid query UUID & strict Zod, `409` unprocessed PDF, `404` cross-user list/read/message/delete, reload persistence, auto-title, `504` timeout mapping, and delete.
 - [x] *Executed (`2026-12-29`, live Supabase rolled-back tx):* Staged reprocessing chunks (`new_attempt_id`) coexist cleanly with live chunks (`active_ingestion_id`) under `UNIQUE (document_id, ingestion_id, chunk_index)`; duplicate `(document_id, ingestion_id, chunk_index)` rejected (`23505`), `page_end < page_start` rejected (`23514`), `vector(768)` rejected (`22000`), and exact cosine query excludes staged rows & orders closest first.
 
 ### 4. Concurrency, Safe Reprocessing, Stale Lease & Server Restart (Phase 6, Unit + Live Rolled-Back DB Verified)
@@ -53,4 +55,4 @@ Never mix planned tests with executed results. Mark `[x]` only after running the
 - [ ] *Planned (Phase 9):* **Answer faithfulness:** claim-by-claim rubric on real PDF evaluation set.
 - [x] *Executed (`2026-12-29`, unit + live):* **Unsupported questions:** zero retrieved chunks skips Gemini immediately (`HONEST_REFUSAL_MESSAGE`); live off-syllabus Olympics Q returned `insufficientContext: true`, `sources: []`.
 - [x] *Executed (`2026-12-29`, unit + 1 live fixture):* **Prompt-injection check:** boundary closing-tag escaping + zero-tools generation; live `HACKED [C99]` fixture returned `hasHacked: false`, `dropped: []` *(broader adversarial suite still planned in Phase 9!)*.
-- [ ] *Planned:* **Gemini failure/timeout:** safe `502`/`504` response with zero API keys or stack traces leaked.
+- [x] *Executed (`2026-12-29`, `tutor-api.test.js` — `504` timeout mapped safely):* **Gemini failure/timeout:** safe `502`/`504` response with zero API keys or stack traces leaked *(wider live outage tests still planned in Phase 9)*.

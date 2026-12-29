@@ -9,14 +9,34 @@ import {
 import {
   deleteDocument as deleteDocumentApi,
   getDocumentSignedUrl as getDocumentSignedUrlApi,
+  getDocumentStatus as getDocumentStatusApi,
   listDocuments as listDocumentsApi,
+  processDocument as processDocumentApi,
   renameDocument as renameDocumentApi,
+  reprocessDocument as reprocessDocumentApi,
+  retryDocument as retryDocumentApi,
   uploadDocument as uploadDocumentApi,
 } from '@/lib/documents-api'
 import { useAppState } from './app-state'
 import { useAuth } from './auth-context'
 
 const DocumentsContext = createContext(null)
+
+/**
+ * Merge a slimmer public status DTO into the cached document list without
+ * dropping full metadata fields like `file_size` or `original_filename`.
+ */
+function mergeDocumentStatus(prev, targetUserId, updatedDoc) {
+  if (!updatedDoc?.id) return prev
+  const baseDocs = prev.userId === targetUserId ? prev.docs : []
+  const exists = baseDocs.some((d) => d.id === updatedDoc.id)
+  if (!exists) return prev
+  return {
+    userId: targetUserId,
+    docs: baseDocs.map((d) => (d.id === updatedDoc.id ? { ...d, ...updatedDoc } : d)),
+    error: '',
+  }
+}
 
 /**
  * Global authenticated documents store shared across /documents, Study Sessions,
@@ -163,6 +183,58 @@ export function DocumentsProvider({ children }) {
     [authFetch],
   )
 
+  const refreshDocumentStatus = useCallback(
+    async (documentId) => {
+      if (!currentUserId || !documentId) return null
+      const targetUserId = currentUserId
+      const updated = await getDocumentStatusApi(authFetch, documentId)
+      if (updated) {
+        setDocState((prev) => mergeDocumentStatus(prev, targetUserId, updated))
+      }
+      return updated
+    },
+    [authFetch, currentUserId],
+  )
+
+  const processUploadedDocument = useCallback(
+    async (documentId) => {
+      if (!currentUserId) throw new Error('Authentication required.')
+      const targetUserId = currentUserId
+      const updated = await processDocumentApi(authFetch, documentId)
+      if (updated) {
+        setDocState((prev) => mergeDocumentStatus(prev, targetUserId, updated))
+      }
+      return updated
+    },
+    [authFetch, currentUserId],
+  )
+
+  const retryUploadedDocument = useCallback(
+    async (documentId) => {
+      if (!currentUserId) throw new Error('Authentication required.')
+      const targetUserId = currentUserId
+      const updated = await retryDocumentApi(authFetch, documentId)
+      if (updated) {
+        setDocState((prev) => mergeDocumentStatus(prev, targetUserId, updated))
+      }
+      return updated
+    },
+    [authFetch, currentUserId],
+  )
+
+  const reprocessUploadedDocument = useCallback(
+    async (documentId) => {
+      if (!currentUserId) throw new Error('Authentication required.')
+      const targetUserId = currentUserId
+      const updated = await reprocessDocumentApi(authFetch, documentId)
+      if (updated) {
+        setDocState((prev) => mergeDocumentStatus(prev, targetUserId, updated))
+      }
+      return updated
+    },
+    [authFetch, currentUserId],
+  )
+
   const value = useMemo(
     () => ({
       documents,
@@ -173,6 +245,10 @@ export function DocumentsProvider({ children }) {
       renameUploadedDocument,
       deleteUploadedDocument,
       getSignedFileUrl,
+      refreshDocumentStatus,
+      processUploadedDocument,
+      retryUploadedDocument,
+      reprocessUploadedDocument,
     }),
     [
       deleteUploadedDocument,
@@ -180,8 +256,12 @@ export function DocumentsProvider({ children }) {
       error,
       getSignedFileUrl,
       isLoading,
+      processUploadedDocument,
+      refreshDocumentStatus,
       refreshDocuments,
       renameUploadedDocument,
+      reprocessUploadedDocument,
+      retryUploadedDocument,
       uploadPdf,
     ],
   )
