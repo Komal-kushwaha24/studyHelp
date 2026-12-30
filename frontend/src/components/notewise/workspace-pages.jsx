@@ -114,7 +114,7 @@ export function Dashboard() {
     <div className="reveal stack" style={{ gap: 22 }}>
       <PageHeader
         title="My Study Sessions"
-        description="Organize your study sessions and switch between your uploaded documents, notes, and MissT AI."
+        description="Organize your study sessions and switch between your uploaded documents, notes, and MissT Tutor."
         action={
           <Link to="/sessions/new" className="button">
             <Plus size={16} /> Create New Study Session

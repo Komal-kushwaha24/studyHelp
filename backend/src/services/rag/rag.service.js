@@ -68,6 +68,9 @@ export function createRagService({
         sources: [],
         droppedCitationIds: [],
         ungroundedWarning: false,
+        truncated: false,
+        finishReason: "STOP",
+        usageMetadata: null,
         llmCalled: false,
         model: null,
         retrieval: {
@@ -91,6 +94,7 @@ export function createRagService({
       contents: prompt.contents,
       temperature: config.temperature,
       maxOutputTokens: config.maxOutputTokens,
+      thinkingLevel: config.thinkingLevel,
       timeoutMs: config.timeoutMs,
     });
 
@@ -99,10 +103,15 @@ export function createRagService({
       chunkMap: prompt.chunkMap,
       pageCount,
       maxExcerptChars: config.maxExcerptChars,
+      question: question.trim(),
+      truncated: Boolean(generated.truncated),
     });
 
     return {
       ...verified,
+      finishReason: generated.finishReason ?? null,
+      truncated: Boolean(generated.truncated),
+      usageMetadata: generated.usageMetadata ?? null,
       llmCalled: true,
       model: generated.model,
       retrieval: {

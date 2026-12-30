@@ -371,17 +371,40 @@ export function createGeminiProvider({
     return Number(response?.totalTokens ?? 0);
   }
 
+  const BLOCKED_FINISH_REASONS = new Set([
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+  ]);
+
+  function normalizeUsageMetadata(rawUsage) {
+    if (!rawUsage || typeof rawUsage !== "object") return null;
+    const toCount = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return {
+      promptTokenCount: toCount(rawUsage.promptTokenCount),
+      candidatesTokenCount: toCount(rawUsage.candidatesTokenCount),
+      thoughtsTokenCount: toCount(rawUsage.thoughtsTokenCount),
+      totalTokenCount: toCount(rawUsage.totalTokenCount),
+    };
+  }
+
   /**
    * Generate a grounded answer via Gemini with explicit `systemInstruction`
    * separation, conservative temperature, request timeout, and zero tools
    * (blast-radius containment: the model has no DB, secret, or network access).
+   * Always returns `finishReason`, `truncated`, and `usageMetadata` so callers
+   * never silently treat `MAX_TOKENS` output as a complete answer.
    */
   async function generateGroundedAnswer({
     systemInstruction,
     contents,
     model = llmModel,
     temperature = 0.2,
-    maxOutputTokens = 1024,
+    maxOutputTokens = 4096,
+    thinkingLevel = null,
+    responseMimeType = null,
     timeoutMs = embeddingTimeoutMs,
   }) {
     if (typeof systemInstruction !== "string" || systemInstruction.trim() === "") {
@@ -391,19 +414,45 @@ export function createGeminiProvider({
       throw new TypeError("contents must be a non-empty array.");
     }
 
+    const requestConfig = {
+      systemInstruction,
+      temperature,
+      maxOutputTokens,
+      abortSignal: AbortSignal.timeout(timeoutMs),
+    };
+    if (typeof thinkingLevel === "string" && thinkingLevel.trim() !== "") {
+      requestConfig.thinkingConfig = { thinkingLevel: thinkingLevel.trim().toUpperCase() };
+    }
+    if (typeof responseMimeType === "string" && responseMimeType.trim() !== "") {
+      requestConfig.responseMimeType = responseMimeType.trim();
+    }
+
     const client = getClient();
     const response = await withRetry("Gemini answer generation request", () =>
       client.models.generateContent({
         model,
         contents,
-        config: {
-          systemInstruction,
-          temperature,
-          maxOutputTokens,
-          abortSignal: AbortSignal.timeout(timeoutMs),
-        },
+        config: requestConfig,
       }),
     );
+
+    const candidate = response?.candidates?.[0] ?? null;
+    const finishReason =
+      typeof candidate?.finishReason === "string" && candidate.finishReason.trim() !== ""
+        ? candidate.finishReason.trim()
+        : null;
+    const usageMetadata = normalizeUsageMetadata(response?.usageMetadata);
+
+    if (finishReason && BLOCKED_FINISH_REASONS.has(finishReason)) {
+      throw new GeminiApiError(
+        `Gemini stopped generating due to policy restriction (${finishReason}).`,
+        {
+          code: "GEMINI_BLOCKED_RESPONSE",
+          statusCode: 502,
+          retryable: false,
+        },
+      );
+    }
 
     const text = typeof response?.text === "string" ? response.text.trim() : "";
     if (!text) {
@@ -417,6 +466,9 @@ export function createGeminiProvider({
     return {
       text,
       model,
+      finishReason,
+      truncated: finishReason === "MAX_TOKENS",
+      usageMetadata,
     };
   }
 

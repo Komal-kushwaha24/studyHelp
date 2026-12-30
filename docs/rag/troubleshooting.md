@@ -96,3 +96,38 @@ These 3 real bugs surfaced during live testing on `http://localhost:5173/documen
 ### RAG-AUDIT-007: First GCP project hit Gemini free-tier `429` daily quota during Phase 9 eval
 - **Status:** **Resolved (`2026-12-29`)** — configured a fresh `GEMINI_API_KEY` from a separate Google Cloud project (never logged or committed); verified `models/gemini-3-flash-preview` metadata (`available: true`) and completed **`INJ-2`** (`13,125 ms`) and **`INJ-3`** (`7,040 ms`) with zero errors.
 - **Prevention:** Space live evaluation runs with `--delay-ms 15000` (built into `backend/scripts/evaluate-rag.mjs`).
+
+---
+
+## E. UI, Citation & RAG Accuracy Fixes (`2026-12-30`, Branch `fix/rag-ui-accuracy`)
+
+Full walkthrough (why, alternatives rejected, trade-offs, and verification): [fixes/ui-and-rag-accuracy.md](fixes/ui-and-rag-accuracy.md).
+
+- **`FIX-01` Raw Markdown in chat:** Added pure React `MarkdownMessage` (`zero` `dangerouslySetInnerHTML`, clickable `[C1]` pills, tables, code, lists, `---` horizontal rules).
+- **`FIX-02` Clipped page numbers & unsorted sources:** Separated truncated filename from fixed `flex-shrink: 0` page badge and sorted `C1, C2, ...` numerically.
+- **`FIX-03` Delayed first-message bubble:** Pushed optimistic `pendingDraft` user bubble before awaiting `createTutorConversation()`.
+- **`FIX-04` Manual post-upload click:** Auto-triggered `POST /api/documents/:id/process` non-blockingly right after upload (keeps manual `Process` fallback on error).
+- **`FIX-05` Scroll jumping to bottom:** Scrolled to `block: 'start'` of the newest assistant reply instead of `endRef`.
+- **`FIX-06` Irrelevant opening-line excerpts:** Upgraded `buildSafeExcerpt()` to pick the sentence window with highest query-term overlap.
+- **`FIX-07` Off-by-one page jumps from 2-page chunks:** Flushed at page boundaries once a page reaches `35%` of `targetTokens` and derived `pageStart`/`pageEnd` strictly from non-overlap segments *(click **Reprocess** once on older PDFs to refresh stored chunks)*.
+- **`FIX-08` Cluttered double toolbar:** Compacted `PdfViewer` toolbar to a single desktop row (responsive wrap `< 680px`).
+- **`FIX-09` Spinner flashes on tab switches:** Added per-user in-memory caches for conversations, messages, and signed URLs; skipped chat fetch on brand-new `uploaded` PDFs.
+- **`FIX-10` Label drift & `/misst-ai` switcher:** Aligned all visible UI copy to **`MissT Tutor`** and exposed all uploaded PDFs in `/misst-ai`.
+
+### RAG-FIX-005: Mid-sentence truncation caused by thinking tokens exhausting `maxOutputTokens: 1024`
+- **Symptom:** Multi-part questions on `Computer_Network_Exclusive_Notes_` stopped mid-sentence (e.g., Data Link layer cut at `[C`, OSI model cut after Physical Layer at `[C2`, all 7 OSI layers cut at `**Examples:**`), even though all `4 / 4` relevant chunks were retrieved and passed into the prompt.
+- **Root cause:** `gemini-3-flash-preview` (thinking model, `outputTokenLimit: 65,536`) shares `maxOutputTokens` between hidden `thoughtsTokenCount` and visible `candidatesTokenCount`. At the old `1024` cap with default thinking, thinking consumed `64%–92%` of the output budget (`659`, `939`, and `786` tokens), hitting `finishReason: "MAX_TOKENS"` while `gemini.provider.js` ignored `finishReason` and returned truncated text as success.
+- **Fix (branch `fix/rag-ui-accuracy`, zero retrieval/Top-K changes):**
+  - Centralized `DEFAULT_LLM_MAX_OUTPUT_TOKENS = 4096` and `DEFAULT_LLM_THINKING_LEVEL = "LOW"` in [rag.js](../../backend/src/config/rag.js) (`RAG_LLM_MAX_OUTPUT_TOKENS`, `RAG_LLM_THINKING_LEVEL`).
+  - Updated [gemini.provider.js](../../backend/src/providers/gemini.provider.js) to pass `thinkingConfig: { thinkingLevel }`, normalize `usageMetadata`, return `finishReason` + `truncated: finishReason === "MAX_TOKENS"`, and reject `SAFETY` / `RECITATION` / `BLOCKLIST` / `PROHIBITED_CONTENT` / `SPII` with `GEMINI_BLOCKED_RESPONSE` (`502`, non-retryable).
+  - Updated [citation.service.js](../../backend/src/services/rag/citation.service.js) to trim trailing dangling stubs (`[`, `[C`, `[C2`) **only** when `truncated === true`, leaving valid closed citations untouched.
+  - Propagated `finishReason`, `truncated`, and `usageMetadata` through [rag.service.js](../../backend/src/services/rag/rag.service.js) and [rag.controller.js](../../backend/src/controllers/rag.controller.js) (safe `console.warn` on truncation), and added an honest amber warning banner in [misst-ai-panel.jsx](../../frontend/src/components/notewise/misst-ai-panel.jsx) when `msg.truncated === true`.
+- **Live Before vs. After (`Computer_Network_Exclusive_Notes_`, `topK: 4`):**
+
+| Question | Before (`1024`, default thinking) | After (`4096`, `LOW` thinking) |
+| --- | --- | --- |
+| DLL functions | `MAX_TOKENS`, `thoughts=659`, `candidates=361`, `len=1564`, cut at `[C` | `STOP`, `thoughts=null`, `candidates=407`, `len=1784`, `11,098 ms`, **`5/5` functions**, `dropped=[]` |
+| OSI model | `MAX_TOKENS`, `thoughts=939`, `candidates=81`, `len=406`, cut at `[C2` | `STOP`, `thoughts=null`, `candidates=805`, `len=3196`, `28,077 ms`, **`7/7` layers**, `dropped=[]` |
+| 7 OSI layers + examples | `MAX_TOKENS`, `thoughts=786`, `candidates=234`, `len=1004`, cut at `**Examples:**` | `STOP`, `thoughts=null`, `candidates=710`, `len=3002`, `12,060 ms`, **`7/7` layers**, `dropped=[]` |
+
+- **Watch-items:** Q2 OSI took `28,077 ms` (close to `DEFAULT_LLM_TIMEOUT_MS = 30,000 ms`). `truncated` / `finishReason` are returned live on `POST .../messages` and are not persisted in `tutor_messages` (avoids an unnecessary schema migration). Existing uploaded PDFs still need one manual **Reprocess** click to get `FIX-07` single-page chunks.

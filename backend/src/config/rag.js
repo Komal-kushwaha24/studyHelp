@@ -26,11 +26,21 @@ export const DEFAULT_RAG_TOP_K = 4;
 export const DEFAULT_RAG_MIN_SIMILARITY = 0;
 
 export const DEFAULT_LLM_TEMPERATURE = 0.2;
-export const DEFAULT_LLM_MAX_OUTPUT_TOKENS = 1024;
+// gemini-3-flash-preview shares maxOutputTokens between hidden thinking tokens
+// and visible text (model limit: 65,536). 4096 + LOW thinking prevents mid-sentence
+// truncation on multi-part academic answers without opening unbounded spend.
+export const DEFAULT_LLM_MAX_OUTPUT_TOKENS = 4096;
+export const DEFAULT_LLM_THINKING_LEVEL = "LOW";
+export const ALLOWED_THINKING_LEVELS = new Set(["MINIMAL", "LOW", "MEDIUM", "HIGH"]);
 export const DEFAULT_LLM_TIMEOUT_MS = 30_000;
 export const DEFAULT_RAG_MAX_CONTEXT_TOKENS = 3200;
 export const DEFAULT_RAG_MAX_HISTORY_TURNS = 6;
 export const DEFAULT_CITATION_EXCERPT_MAX_CHARS = 240;
+
+export const DEFAULT_NOTES_BATCH_INPUT_TOKENS = 2200;
+export const DEFAULT_NOTES_FALLBACK_SECTION_TOKENS = 2200;
+export const DEFAULT_NOTES_STALE_LEASE_MS = 3 * 60_000;
+export const DEFAULT_NOTES_TIMEOUT_MS = 60_000;
 
 /**
  * Parse a positive integer environment variable safely, falling back to the
@@ -73,6 +83,12 @@ function parseNonEmptyString(rawValue, fallback) {
   if (typeof rawValue !== "string") return fallback;
   const trimmed = rawValue.trim();
   return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function parseThinkingLevel(rawValue, fallback) {
+  if (typeof rawValue !== "string") return fallback;
+  const normalized = rawValue.trim().toUpperCase();
+  return ALLOWED_THINKING_LEVELS.has(normalized) ? normalized : fallback;
 }
 
 /**
@@ -187,6 +203,10 @@ export function resolveGenerationConfig(env = process.env) {
       env.RAG_LLM_MAX_OUTPUT_TOKENS,
       DEFAULT_LLM_MAX_OUTPUT_TOKENS,
     ),
+    thinkingLevel: parseThinkingLevel(
+      env.RAG_LLM_THINKING_LEVEL,
+      DEFAULT_LLM_THINKING_LEVEL,
+    ),
     timeoutMs: parsePositiveInt(env.RAG_LLM_TIMEOUT_MS, DEFAULT_LLM_TIMEOUT_MS),
     maxContextTokens: parsePositiveInt(
       env.RAG_MAX_CONTEXT_TOKENS,
@@ -203,6 +223,33 @@ export function resolveGenerationConfig(env = process.env) {
   };
 }
 
+/**
+ * Build AI Notes v1 configuration.
+ * Reuses `resolveGenerationConfig()` so `RAG-FIX-005` (`maxOutputTokens: 4096`,
+ * `thinkingLevel: "LOW"`, `temperature: 0.2`) remains the single source of truth.
+ */
+export function resolveNotesConfig(env = process.env) {
+  const generation = resolveGenerationConfig(env);
+  return {
+    batchInputTokens: parsePositiveInt(
+      env.RAG_NOTES_BATCH_INPUT_TOKENS,
+      DEFAULT_NOTES_BATCH_INPUT_TOKENS,
+    ),
+    fallbackSectionTokens: parsePositiveInt(
+      env.RAG_NOTES_FALLBACK_SECTION_TOKENS,
+      DEFAULT_NOTES_FALLBACK_SECTION_TOKENS,
+    ),
+    staleLeaseMs: parsePositiveInt(
+      env.RAG_NOTES_STALE_LEASE_MS,
+      DEFAULT_NOTES_STALE_LEASE_MS,
+    ),
+    temperature: generation.temperature,
+    maxOutputTokens: generation.maxOutputTokens,
+    thinkingLevel: generation.thinkingLevel,
+    timeoutMs: parsePositiveInt(env.RAG_NOTES_TIMEOUT_MS, DEFAULT_NOTES_TIMEOUT_MS),
+  };
+}
+
 export const ragConfig = {
   maxPdfPages: parsePositiveInt(process.env.MAX_PDF_PAGES, DEFAULT_MAX_PDF_PAGES),
   chunking: resolveChunkingConfig(process.env),
@@ -210,4 +257,5 @@ export const ragConfig = {
   ingestion: resolveIngestionConfig(process.env),
   retrieval: resolveRetrievalConfig(process.env),
   generation: resolveGenerationConfig(process.env),
+  notes: resolveNotesConfig(process.env),
 };

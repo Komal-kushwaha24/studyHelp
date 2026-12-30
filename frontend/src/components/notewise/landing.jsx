@@ -16,8 +16,8 @@ const workflowSteps = [
     {
         icon: MessageCircle,
         step: 'Step 02 · Understand',
-        title: 'Explore summaries & MissT AI answers',
-        desc: 'Read structured section summaries and ask MissT AI questions grounded directly in your selected course documents.',
+        title: 'Explore summaries & MissT Tutor answers',
+        desc: 'Read structured section summaries and ask MissT Tutor questions grounded directly in your selected course documents.',
     },
     {
         icon: Layers3,
@@ -62,7 +62,7 @@ const featureCategories = [
             {
                 icon: MessageCircle,
                 eyebrow: 'Grounded explanations',
-                title: 'MissT AI Document Assistant',
+                title: 'MissT Tutor Document Assistant',
                 desc: 'Ask questions within selected course files and inspect source citation cards and page references.',
             },
             {
@@ -107,7 +107,7 @@ const aboutPrinciples = [
         icon: BrainCircuit,
         eyebrow: 'Course-grounded clarity',
         title: 'Anchored in what you study',
-        desc: 'Students prepare for real syllabi and exams. StudyHelp keeps summaries, quizzes, and MissT AI anchored inside your uploaded material.',
+        desc: 'Students prepare for real syllabi and exams. StudyHelp keeps summaries, quizzes, and MissT Tutor anchored inside your uploaded material.',
     },
     {
         icon: Compass,
@@ -141,7 +141,7 @@ export function PreviewWindow() {
             </div>
             <div className="preview-side-item active">▦ &nbsp; Overview</div>
             <div className="preview-side-item">▤ &nbsp; My Courses</div>
-            <div className="preview-side-item">✧ &nbsp; MissT AI</div>
+            <div className="preview-side-item">✧ &nbsp; MissT Tutor</div>
             <div className="preview-side-item">✦ &nbsp; Flashcards</div>
             <div className="preview-side-item">▥ &nbsp; Analytics</div>
           </div>
@@ -173,7 +173,7 @@ export function PreviewWindow() {
             <div className="preview-stats">
               {[
             ['Library', 'Documents'],
-            ['MissT AI', 'Grounded QA'],
+            ['MissT Tutor', 'Grounded QA'],
             ['Analytics', 'Weak topics'],
         ].map(([n, l]) => (<div className="preview-stat" key={l}>
                   <div className="tiny muted">{l}</div>
@@ -214,7 +214,7 @@ export function PreviewWindow() {
           <Sparkles size={16}/>
         </div>
         <div>
-          <strong style={{ fontSize: 11 }}>Ask MissT AI</strong>
+          <strong style={{ fontSize: 11 }}>Ask MissT Tutor</strong>
           <div className="tiny muted">Grounded in your notes</div>
         </div>
       </div>
@@ -413,7 +413,7 @@ export function Landing() {
                 <span className="eyebrow">Connected study tools</span>
                 <h2>From notes to lasting mastery.</h2>
                 <p>
-                  Read cleanly, ask MissT AI inside your course documents, test recall, and spot weak
+                  Read cleanly, ask MissT Tutor inside your course documents, test recall, and spot weak
                   topics early.
                 </p>
               </div>
@@ -463,10 +463,10 @@ export function MarketingPage({ page }) {
               </h2>
               <p>
                 {isAbout
-            ? 'StudyHelp brings your study documents, MissT AI workspace, quizzes, flashcards, and learning progress into one cohesive academic flow.'
+            ? 'StudyHelp brings your study documents, MissT Tutor workspace, quizzes, flashcards, and learning progress into one cohesive academic flow.'
             : isHow
                 ? 'Walk through how each stage of StudyHelp builds directly on your own course materials and learning evidence.'
-                : 'Explore StudyHelp capabilities grouped across document organization, MissT AI document Q&A, active assessment, and progress.'}
+                : 'Explore StudyHelp capabilities grouped across document organization, MissT Tutor document Q&A, active assessment, and progress.'}
               </p>
               <Link to="/dashboard" className="button" style={{ marginTop: 24 }}>
                 Explore the demo <ArrowRight size={15}/>
@@ -517,7 +517,7 @@ export function MarketingPage({ page }) {
                 <div className="card panel between" style={{ marginTop: 42, flexWrap: 'wrap', gap: 20 }}>
                   <div className="stack" style={{ gap: 6, maxWidth: 640 }}>
                     <span className="eyebrow">Frontend Preview Scope</span>
-                    <h3 style={{ fontSize: 19 }}>About MissT AI &amp; Illustrative Workspace Data</h3>
+                    <h3 style={{ fontSize: 19 }}>About MissT Tutor &amp; Illustrative Workspace Data</h3>
                     <p className="muted small">
                       This frontend showcases StudyHelp’s design, navigation, and planned workflows
                       using clearly labeled illustrative data. Live file indexing, authentication,

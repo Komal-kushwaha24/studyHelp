@@ -114,7 +114,7 @@ export function DocumentsProvider({ children }) {
   const error = isForCurrentUser ? docState.error : ''
 
   const uploadPdf = useCallback(
-    async ({ file, title }) => {
+    async ({ file, title, autoProcess = true }) => {
       if (!currentUserId) {
         throw new Error('Authentication required.')
       }
@@ -129,6 +129,20 @@ export function DocumentsProvider({ children }) {
             error: '',
           }
         })
+
+        // Automatically start RAG ingestion after upload so students do not have
+        // to click a separate "Process PDF" button. Failures leave status at
+        // 'uploaded' cleanly so manual triggering still works.
+        if (autoProcess && created.status === 'uploaded') {
+          processDocumentApi(authFetch, created.id)
+            .then((processingDoc) => {
+              if (!processingDoc) return
+              setDocState((prev) => mergeDocumentStatus(prev, targetUserId, processingDoc))
+            })
+            .catch(() => {
+              // Keep 'uploaded' state intact for manual retry/process trigger.
+            })
+        }
       }
       return created
     },

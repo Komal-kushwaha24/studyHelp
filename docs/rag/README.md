@@ -28,7 +28,9 @@ This directory documents the architecture, security threat model, phase-wise imp
 | [testing/test-strategy.md](testing/test-strategy.md) | Executed vs optional checks; exact-vs-HNSW, provenance/faithfulness, injection, concurrency, lease recovery | Verified (`183/183` backend + live DB/Gemini) |
 | [testing/retrieval-evaluation.md](testing/retrieval-evaluation.md) | Measured `17`-Q eval, `8`-Q generation review, `3/3` injection results & Exact-vs-HNSW benchmark | Executed (`2026-12-29`) |
 | [interview-preparation.md](interview-preparation.md) | Concept & scenario Q&A backed by real measured numbers and catches | Updated (Phases 1–9) |
-| [troubleshooting.md](troubleshooting.md) | Non-RAG maintenance items + real RAG bugs fixed (`InvalidJWT`, `0 KB`, `401`, `[C1, C2]`, `429`) | Updated (Phases 1–9) |
+| [troubleshooting.md](troubleshooting.md) | Non-RAG maintenance items + real RAG bugs fixed (`InvalidJWT`, `0 KB`, `401`, `[C1, C2]`, `429`, UI/RAG accuracy fixes) | Updated (`2026-12-30`) |
+| [fixes/ui-and-rag-accuracy.md](fixes/ui-and-rag-accuracy.md) | UI, UX, citation & RAG accuracy fixes (`FIX-01`–`FIX-11`): Markdown renderer, page badges, auto-process, query-aware excerpts, page-bounded chunking, caching, thinking-token truncation fix | **Verified on `fix/rag-ui-accuracy`** |
+| [../ai-notes/README.md](../ai-notes/README.md) | Chapter-wise AI Notes v1 detailed docs: `document_notes` schema, concurrency lease, token-budget batching, `MAX_TOKENS` retry, DB-verified citations, Undo/Redo editor, tests & interview prep | **Implemented & verified (`fix/rag-ui-accuracy`)** |
 
 ## Phase Completion Docs (`phases/`)
 

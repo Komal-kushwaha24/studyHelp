@@ -8,6 +8,11 @@ import {
   uploadDocument,
 } from "../controllers/document.controller.js";
 import {
+  generateNotes,
+  getNotes,
+  updateNotes,
+} from "../controllers/notes.controller.js";
+import {
   getDocumentStatus,
   processDocument,
   reprocessDocument,
@@ -22,6 +27,11 @@ import {
   updateDocumentSchema,
   uploadDocumentSchema,
 } from "../validation/document.schema.js";
+import {
+  generateNotesBodySchema,
+  updateNotesBodySchema,
+  updateNotesParamSchema,
+} from "../validation/notes.schema.js";
 
 const router = Router();
 
@@ -30,6 +40,14 @@ const ingestionRateLimiter = createRateLimiter({
   windowMs: 60_000,
   maxRequests: 15,
   message: "Too many document processing requests. Please wait a minute and try again.",
+  keyGenerator: (req) => req.user?.id || req.ip || "unknown",
+});
+
+// Protect Gemini generation quota per authenticated user on chapter notes generation.
+const notesGenerateRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 12,
+  message: "Too many AI Notes generation requests. Please wait a minute and try again.",
   keyGenerator: (req) => req.user?.id || req.ip || "unknown",
 });
 
@@ -78,6 +96,27 @@ router.post(
   ingestionRateLimiter,
   validateRequest(documentIdParamSchema, "params"),
   reprocessDocument,
+);
+
+router.get(
+  "/:id/notes",
+  validateRequest(documentIdParamSchema, "params"),
+  getNotes,
+);
+
+router.post(
+  "/:id/notes/generate",
+  notesGenerateRateLimiter,
+  validateRequest(documentIdParamSchema, "params"),
+  validateRequest(generateNotesBodySchema),
+  generateNotes,
+);
+
+router.patch(
+  "/:id/notes/:chapterKey",
+  validateRequest(updateNotesParamSchema, "params"),
+  validateRequest(updateNotesBodySchema),
+  updateNotes,
 );
 
 router.get(

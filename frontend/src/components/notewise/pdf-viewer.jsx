@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, ExternalLink, FileText, List, Loader2, RefreshCw, RotateCcw, Sparkles, Type } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui'
 import { formatDocumentSize } from '@/lib/documents-api'
+import { useAuth } from './auth-context'
 import { useDocuments } from './documents-context'
 
 /**
@@ -25,6 +26,10 @@ function getStatusPillClass(status, isReprocessing) {
 const SIGNED_URL_REFRESH_SKEW_MS = 60_000
 const DEFAULT_SIGNED_URL_TTL_SECONDS = 900
 
+// Module-level cache keyed by `${userId}:${docId}` so switching sidebar tabs
+// does not flash "Generating secure view link..." while isolating accounts.
+const signedUrlMemoryCache = new Map()
+
 function computeExpiresAt(expiresInSeconds) {
   const ttl =
     typeof expiresInSeconds === 'number' && Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
@@ -44,6 +49,7 @@ function computeExpiresAt(expiresInSeconds) {
  *   and expose `/process`, `/retry`, and `/reprocess` triggers.
  */
 export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
+  const { user } = useAuth()
   const {
     documents,
     getSignedFileUrl,
@@ -53,23 +59,31 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
     reprocessUploadedDocument,
   } = useDocuments()
   const [showChapters, setShowChapters] = useState(false)
-  const [signedState, setSignedState] = useState({
-    docId: null,
-    url: '',
-    expiresAt: 0,
-    loading: false,
-    error: '',
-  })
-  const signedCacheRef = useRef({ docId: null, url: '', expiresAt: 0 })
-  const [downloading, setDownloading] = useState(false)
-  const [actionBusy, setActionBusy] = useState(false)
-  const [actionError, setActionError] = useState({ docId: null, message: '' })
-
   const docName = doc?.title || doc?.name || 'Untitled Document'
   const isText = doc?.sourceType === 'text'
   const isPendingLocalOnly = Boolean(doc?.uploadPending && !doc?.backendDocumentId)
   const backendDocId = !isText && !isPendingLocalOnly ? doc?.backendDocumentId || doc?.id : null
   const chapters = Array.isArray(doc?.chapters) ? doc.chapters : []
+  const userId = user?.id || 'anon'
+  const signedCacheKey = backendDocId ? `${userId}:${backendDocId}` : ''
+
+  const [signedState, setSignedState] = useState(() => {
+    if (!signedCacheKey || !signedUrlMemoryCache.has(signedCacheKey)) {
+      return { docId: null, url: '', expiresAt: 0, loading: false, error: '' }
+    }
+    const cached = signedUrlMemoryCache.get(signedCacheKey)
+    return {
+      docId: backendDocId,
+      url: cached.url,
+      expiresAt: cached.expiresAt,
+      loading: false,
+      error: '',
+    }
+  })
+  const signedCacheRef = useRef({ docId: null, url: '', expiresAt: 0 })
+  const [downloading, setDownloading] = useState(false)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionError, setActionError] = useState({ docId: null, message: '' })
 
   // Overlay latest live status from DocumentsContext so polling updates appear immediately.
   const liveDoc = backendDocId ? documents.find((d) => d.id === backendDocId) : null
@@ -89,12 +103,18 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
   const loadSignedUrl = useCallback(
     async (targetId) => {
       if (!targetId) return ''
+      const key = `${userId}:${targetId}`
       setSignedState({ docId: targetId, url: '', expiresAt: 0, loading: true, error: '' })
       try {
         const result = await getSignedFileUrl(targetId)
         const nextUrl = result?.url || ''
         const nextExpiresAt = nextUrl ? computeExpiresAt(result?.expiresIn) : 0
         signedCacheRef.current = { docId: targetId, url: nextUrl, expiresAt: nextExpiresAt }
+        if (nextUrl) {
+          signedUrlMemoryCache.set(key, { url: nextUrl, expiresAt: nextExpiresAt })
+        } else {
+          signedUrlMemoryCache.delete(key)
+        }
         setSignedState({
           docId: targetId,
           url: nextUrl,
@@ -105,6 +125,7 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
         return nextUrl
       } catch (err) {
         signedCacheRef.current = { docId: targetId, url: '', expiresAt: 0 }
+        signedUrlMemoryCache.delete(key)
         setSignedState({
           docId: targetId,
           url: '',
@@ -115,18 +136,22 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
         return ''
       }
     },
-    [getSignedFileUrl],
+    [getSignedFileUrl, userId],
   )
 
   // Fetch a fresh signed URL on mount, document switch, or citation jump when expired/expiring.
   useEffect(() => {
     if (!backendDocId) return undefined
-    const cached = signedCacheRef.current
+    const memCached = signedUrlMemoryCache.get(`${userId}:${backendDocId}`)
     if (
-      cached.docId === backendDocId &&
-      cached.url &&
-      Date.now() < cached.expiresAt - SIGNED_URL_REFRESH_SKEW_MS
+      memCached?.url &&
+      Date.now() < memCached.expiresAt - SIGNED_URL_REFRESH_SKEW_MS
     ) {
+      signedCacheRef.current = {
+        docId: backendDocId,
+        url: memCached.url,
+        expiresAt: memCached.expiresAt,
+      }
       return undefined
     }
 
@@ -137,6 +162,12 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
         const nextUrl = result?.url || ''
         const nextExpiresAt = nextUrl ? computeExpiresAt(result?.expiresIn) : 0
         signedCacheRef.current = { docId: backendDocId, url: nextUrl, expiresAt: nextExpiresAt }
+        if (nextUrl) {
+          signedUrlMemoryCache.set(`${userId}:${backendDocId}`, {
+            url: nextUrl,
+            expiresAt: nextExpiresAt,
+          })
+        }
         setSignedState({
           docId: backendDocId,
           url: nextUrl,
@@ -148,6 +179,7 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
       .catch((err) => {
         if (!active) return
         signedCacheRef.current = { docId: backendDocId, url: '', expiresAt: 0 }
+        signedUrlMemoryCache.delete(`${userId}:${backendDocId}`)
         setSignedState({
           docId: backendDocId,
           url: '',
@@ -160,7 +192,7 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
     return () => {
       active = false
     }
-  }, [backendDocId, pageJumpNonce, getSignedFileUrl])
+  }, [backendDocId, pageJumpNonce, getSignedFileUrl, userId])
 
   // Poll backend status every 3s ONLY while ingestion/reprocessing is actively running.
   useEffect(() => {
@@ -272,7 +304,7 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
   return (
     <div className="card viewer-card">
       <div className="viewer-toolbar">
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div className="viewer-toolbar-left">
           <button
             type="button"
             className="button secondary small-button"
@@ -295,7 +327,7 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
               onClick={() => handleIngestionAction('process')}
             >
               {actionBusy ? <Loader2 size={13} /> : <Sparkles size={13} />}
-              {actionBusy ? 'Starting...' : 'Process PDF'}
+              {actionBusy ? 'Starting...' : 'Process'}
             </button>
           )}
           {backendDocId && docStatus === 'failed' && (
@@ -312,27 +344,28 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
           {backendDocId && docStatus === 'ready' && !isReprocessing && (
             <button
               type="button"
-              className="button secondary small-button"
+              className="icon-button"
               disabled={actionBusy}
               onClick={() => handleIngestionAction('reprocess')}
-              title="Re-extract and re-index this PDF while keeping current answers available"
+              title="Reprocess PDF (keeps current answers available)"
+              aria-label="Reprocess PDF"
             >
-              <RotateCcw size={13} /> {actionBusy ? 'Starting...' : 'Reprocess'}
+              <RotateCcw size={14} />
             </button>
           )}
           {backendDocId && isProcessingActive && (
-            <span className="tiny muted">
-              {isReprocessing ? 'Reprocessing in background...' : 'Indexing PDF for MissT Tutor...'}
+            <span className="tiny muted truncate">
+              {isReprocessing ? 'Reprocessing...' : 'Indexing...'}
             </span>
           )}
         </div>
 
-        <span className="tiny muted truncate" style={{ maxWidth: 260, fontWeight: 600 }}>
+        <span className="tiny muted truncate viewer-toolbar-title" title={docName}>
           {docName}
         </span>
 
-        <div className="row" style={{ gap: 6 }}>
-          <span className="tiny muted">{displaySize}</span>
+        <div className="viewer-toolbar-right">
+          <span className="tiny muted" style={{ whiteSpace: 'nowrap' }}>{displaySize}</span>
           {backendDocId && (
             <>
               <button
@@ -357,11 +390,13 @@ export function PdfViewer({ doc, targetPage = null, pageJumpNonce = 0 }) {
               )}
               <button
                 type="button"
-                className="button secondary small-button"
+                className="icon-button"
+                title={downloading ? 'Preparing download...' : 'Download PDF'}
+                aria-label="Download PDF"
                 disabled={downloading}
                 onClick={handleDownload}
               >
-                <Download size={14} /> {downloading ? 'Preparing...' : 'Download'}
+                <Download size={14} />
               </button>
             </>
           )}

@@ -39,6 +39,13 @@ function sendGeminiError(res, error) {
         message: "AI assistant timed out while answering. Please try again.",
       });
     }
+    if (error.code === "GEMINI_BLOCKED_RESPONSE") {
+      return res.status(502).json({
+        success: false,
+        message:
+          "AI assistant could not complete this response due to content safety restrictions.",
+      });
+    }
     return res.status(502).json({
       success: false,
       message: "AI assistant failed to generate a response. Please try again.",
@@ -212,6 +219,16 @@ export function createRagControllers({
         throw aiError;
       }
 
+      if (ragResult.truncated) {
+        // Log non-secret token metadata only so truncated responses are observable.
+        console.warn("MissT Tutor response truncated:", {
+          documentId: conversation.documentId,
+          finishReason: ragResult.finishReason,
+          usageMetadata: ragResult.usageMetadata,
+          maxOutputTokens: ragConfig.generation.maxOutputTokens,
+        });
+      }
+
       const persisted = await tutorRepo.appendMessagePair({
         userId,
         conversationId: conversation.id,
@@ -226,10 +243,17 @@ export function createRagControllers({
         success: true,
         conversation: persisted.conversation,
         userMessage: persisted.userMessage,
-        assistantMessage: persisted.assistantMessage,
+        assistantMessage: {
+          ...persisted.assistantMessage,
+          finishReason: ragResult.finishReason ?? null,
+          truncated: Boolean(ragResult.truncated),
+        },
         sources: ragResult.sources,
         insufficientContext: ragResult.insufficientContext,
         ungroundedWarning: ragResult.ungroundedWarning,
+        finishReason: ragResult.finishReason ?? null,
+        truncated: Boolean(ragResult.truncated),
+        usageMetadata: ragResult.usageMetadata ?? null,
       });
     } catch (error) {
       return next(error);

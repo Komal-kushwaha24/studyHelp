@@ -23,6 +23,7 @@ import {
 } from '@/lib/tutor-api'
 import { useAppState } from './app-state'
 import { useAuth } from './auth-context'
+import { MarkdownMessage } from './markdown-message'
 
 const INITIAL_STATEMENTS = [
   'Summarize key concepts from this PDF',
@@ -30,6 +31,11 @@ const INITIAL_STATEMENTS = [
   'List important definitions & formulas',
   'Create 5 quick revision questions',
 ]
+
+// Lightweight in-memory caches keyed by userId so switching tabs/routes does
+// not flash "Loading conversation..." while still isolating accounts strictly.
+const conversationListCache = new Map()
+const conversationMessagesCache = new Map()
 
 function formatPageRange(src) {
   const start = Number.isInteger(src?.pageStart)
@@ -43,16 +49,29 @@ function formatPageRange(src) {
   return `p. ${start}`
 }
 
+function getCitationSortOrder(src, fallbackIdx) {
+  const match = /^C(\d+)$/i.exec(String(src?.citationId ?? '').trim())
+  return match ? Number(match[1]) : 10000 + fallbackIdx
+}
+
 /**
  * Reusable citation display component for MissT Tutor.
- * Strictly renders ONLY verified sources returned by the backend RAG API
- * (`{ documentId, documentName, pageNumber, pageStart, pageEnd, excerpt }`).
+ * Renders verified backend sources sorted numerically (`C1, C2, ...`) with a
+ * fixed `flex-shrink: 0` page badge so long filenames never clip the page number.
  */
 export function SourceCitations({ sources = [], onViewSource }) {
   const [open, setOpen] = useState(true)
   const [expandedIdx, setExpandedIdx] = useState(null)
 
-  if (!Array.isArray(sources) || sources.length === 0) return null
+  const sortedSources = useMemo(() => {
+    if (!Array.isArray(sources)) return []
+    return sources
+      .map((src, idx) => ({ src, order: getCitationSortOrder(src, idx) }))
+      .sort((a, b) => a.order - b.order)
+      .map((item) => item.src)
+  }, [sources])
+
+  if (sortedSources.length === 0) return null
 
   return (
     <div className="source-cite-card">
@@ -63,26 +82,32 @@ export function SourceCitations({ sources = [], onViewSource }) {
       >
         <span className="row" style={{ gap: 6 }}>
           <FileText size={13} style={{ color: 'var(--primary)' }} />
-          <strong>Sources ({sources.length})</strong>
+          <strong>Sources ({sortedSources.length})</strong>
         </span>
         {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>
 
       {open && (
         <div className="source-cite-list">
-          {sources.map((src, idx) => {
+          {sortedSources.map((src, idx) => {
             const pageLabel = formatPageRange(src)
             return (
               <div
                 key={`${src.chunkId || src.documentId}-${src.pageNumber ?? idx}-${idx}`}
                 className="source-cite-row"
               >
-                <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{ minWidth: 0, flex: '1 1 130px' }}>
-                    <div className="tiny truncate" style={{ fontWeight: 700 }}>
-                      {src.citationId ? `[${src.citationId}] ` : ''}
-                      {src.documentName}
-                      {pageLabel ? ` · ${pageLabel}` : ''}
+                <div className="source-cite-main">
+                  <div className="source-cite-meta">
+                    <div className="source-cite-title-row tiny">
+                      {src.citationId && (
+                        <span className="source-cite-id">[{src.citationId}]</span>
+                      )}
+                      <span className="source-cite-name" title={src.documentName}>
+                        {src.documentName}
+                      </span>
+                      {pageLabel && (
+                        <span className="source-cite-page">{pageLabel}</span>
+                      )}
                     </div>
                     {src.excerpt && (
                       <button
@@ -137,31 +162,61 @@ export function MissTAIPanel({
   pendingPrompt,
   onConsumePendingPrompt,
 }) {
-  const { authFetch } = useAuth()
+  const { authFetch, user } = useAuth()
   const {
     documentSessions,
     appendDocumentSessionMessage,
     clearDocumentSessionMessages,
   } = useAppState()
 
+  const userId = user?.id || 'anon'
   const hasBackendDoc = Boolean(documentId)
   const isDocReady = !hasBackendDoc || documentStatus === 'ready'
+  const isBrandNewUploaded = hasBackendDoc && documentStatus === 'uploaded'
+  const convCacheKey = hasBackendDoc ? `${userId}:${documentId}` : ''
 
-  // Backend conversation & message state keyed by `documentId` to avoid cross-PDF flashes.
-  const [convState, setConvState] = useState({
-    docId: null,
-    items: [],
-    activeId: null,
-    draftNew: false,
-    loading: false,
-    error: '',
+  // Initialize from per-user cache to avoid flashing a spinner when switching tabs.
+  const [convState, setConvState] = useState(() => {
+    if (!convCacheKey || !conversationListCache.has(convCacheKey)) {
+      return {
+        docId: null,
+        items: [],
+        activeId: null,
+        draftNew: false,
+        loading: false,
+        error: '',
+      }
+    }
+    const cached = conversationListCache.get(convCacheKey)
+    return {
+      docId: documentId,
+      items: cached,
+      activeId: cached[0]?.id ?? null,
+      draftNew: false,
+      loading: false,
+      error: '',
+    }
   })
-  const [msgState, setMsgState] = useState({
-    convId: null,
-    items: [],
-    loading: false,
-    error: '',
+
+  const [msgState, setMsgState] = useState(() => {
+    const initialConvId =
+      convCacheKey && conversationListCache.has(convCacheKey)
+        ? conversationListCache.get(convCacheKey)?.[0]?.id ?? null
+        : null
+    const initialMsgKey = initialConvId ? `${userId}:${initialConvId}` : ''
+    if (!initialMsgKey || !conversationMessagesCache.has(initialMsgKey)) {
+      return { convId: null, items: [], loading: false, error: '' }
+    }
+    return {
+      convId: initialConvId,
+      items: conversationMessagesCache.get(initialMsgKey),
+      loading: false,
+      error: '',
+    }
   })
+
+  // Holds the user's very first message immediately while createTutorConversation() runs.
+  const [pendingDraft, setPendingDraft] = useState({ docId: null, message: null })
   const [localMessages, setLocalMessages] = useState([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -170,8 +225,11 @@ export function MissTAIPanel({
   const [expanded, setExpanded] = useState(false)
   const [busyDeleteId, setBusyDeleteId] = useState(null)
   const endRef = useRef(null)
+  const latestAssistantRef = useRef(null)
+  const composerInputRef = useRef(null)
   const timerRef = useRef(null)
   const msgCounterRef = useRef(0)
+  const prevMsgCountRef = useRef(0)
 
   const currentConversations = useMemo(
     () => (hasBackendDoc && convState.docId === documentId ? convState.items : []),
@@ -182,7 +240,9 @@ export function MissTAIPanel({
       ? convState.activeId
       : null
   const isLoadingConversations =
-    hasBackendDoc && (convState.docId !== documentId || convState.loading)
+    hasBackendDoc &&
+    !isBrandNewUploaded &&
+    (convState.docId !== documentId || convState.loading)
   const isLoadingMessages =
     hasBackendDoc &&
     Boolean(activeConversationId) &&
@@ -190,8 +250,14 @@ export function MissTAIPanel({
 
   const messages = useMemo(() => {
     if (hasBackendDoc) {
-      if (!activeConversationId) return []
-      return msgState.convId === activeConversationId ? msgState.items : []
+      const activeItems =
+        activeConversationId && msgState.convId === activeConversationId
+          ? msgState.items
+          : []
+      if (pendingDraft.docId === documentId && pendingDraft.message) {
+        return [...activeItems, pendingDraft.message]
+      }
+      return activeItems
     }
     if (sessionKey) {
       return documentSessions?.[sessionKey]?.messages ?? []
@@ -199,11 +265,14 @@ export function MissTAIPanel({
     return localMessages
   }, [
     activeConversationId,
+    documentId,
     documentSessions,
     hasBackendDoc,
     localMessages,
     msgState.convId,
     msgState.items,
+    pendingDraft.docId,
+    pendingDraft.message,
     sessionKey,
   ])
 
@@ -216,21 +285,36 @@ export function MissTAIPanel({
       ? msgState.error
       : '')
 
-  // Load persisted conversations whenever the active backend PDF changes.
+  // Focus and scroll the composer into view when Notes hands off a prompt.
   useEffect(() => {
-    if (!hasBackendDoc) return undefined
+    if (!pendingPrompt || !composerInputRef.current) return
+    composerInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    composerInputRef.current.focus()
+  }, [pendingPrompt])
+
+  // Load persisted conversations (skip unnecessary call for brand-new `uploaded` PDFs).
+  useEffect(() => {
+    if (!hasBackendDoc || isBrandNewUploaded) return undefined
     let active = true
 
     listTutorConversations(authFetch, documentId)
       .then((items) => {
         if (!active) return
-        setConvState({
-          docId: documentId,
-          items,
-          activeId: items[0]?.id ?? null,
-          draftNew: false,
-          loading: false,
-          error: '',
+        conversationListCache.set(`${userId}:${documentId}`, items)
+        setConvState((prev) => {
+          const keepDraft = prev.docId === documentId && prev.draftNew
+          const keepActive =
+            prev.docId === documentId &&
+            prev.activeId &&
+            items.some((c) => c.id === prev.activeId)
+          return {
+            docId: documentId,
+            items,
+            activeId: keepDraft ? null : keepActive ? prev.activeId : items[0]?.id ?? null,
+            draftNew: keepDraft,
+            loading: false,
+            error: '',
+          }
         })
       })
       .catch((err) => {
@@ -248,7 +332,7 @@ export function MissTAIPanel({
     return () => {
       active = false
     }
-  }, [authFetch, documentId, hasBackendDoc])
+  }, [authFetch, documentId, hasBackendDoc, isBrandNewUploaded, userId])
 
   // Load persisted messages whenever the selected backend conversation changes.
   useEffect(() => {
@@ -258,6 +342,7 @@ export function MissTAIPanel({
     getTutorMessages(authFetch, activeConversationId)
       .then(({ messages: loadedMessages }) => {
         if (!active) return
+        conversationMessagesCache.set(`${userId}:${activeConversationId}`, loadedMessages)
         setMsgState({
           convId: activeConversationId,
           items: loadedMessages,
@@ -278,11 +363,23 @@ export function MissTAIPanel({
     return () => {
       active = false
     }
-  }, [activeConversationId, authFetch, hasBackendDoc])
+  }, [activeConversationId, authFetch, hasBackendDoc, userId])
 
+  // Smart scrolling: scroll to the TOP of a newly arrived assistant reply so
+  // students read from line 1 instead of landing at the bottom of Sources.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length, sending])
+    const prevCount = prevMsgCountRef.current
+    prevMsgCountRef.current = messages.length
+    const last = messages[messages.length - 1]
+
+    if (sending) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+      return
+    }
+    if (messages.length > prevCount && last?.role === 'assistant' && latestAssistantRef.current) {
+      latestAssistantRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [messages, sending])
 
   useEffect(() => {
     return () => {
@@ -302,6 +399,7 @@ export function MissTAIPanel({
     if (timerRef.current) window.clearTimeout(timerRef.current)
     setSending(false)
     setSendError('')
+    setPendingDraft({ docId: null, message: null })
     if (hasBackendDoc) {
       setConvState((prev) => ({
         docId: documentId,
@@ -321,6 +419,11 @@ export function MissTAIPanel({
 
   function handleSelectConversation(convId) {
     setSendError('')
+    setPendingDraft({ docId: null, message: null })
+    const cachedMsgs = conversationMessagesCache.get(`${userId}:${convId}`)
+    if (cachedMsgs) {
+      setMsgState({ convId, items: cachedMsgs, loading: false, error: '' })
+    }
     setConvState((prev) => ({
       ...prev,
       activeId: convId,
@@ -335,9 +438,11 @@ export function MissTAIPanel({
     setSendError('')
     try {
       await deleteTutorConversation(authFetch, convId)
+      conversationMessagesCache.delete(`${userId}:${convId}`)
       setConvState((prev) => {
         if (prev.docId !== documentId) return prev
         const remaining = prev.items.filter((item) => item.id !== convId)
+        conversationListCache.set(`${userId}:${documentId}`, remaining)
         const nextActiveId =
           prev.activeId === convId ? remaining[0]?.id ?? null : prev.activeId
         return {
@@ -361,60 +466,77 @@ export function MissTAIPanel({
     setInput('')
     if (pendingPrompt) onConsumePendingPrompt?.()
 
-    let targetConvId = activeConversationId
-    let tempUserId = null
+    msgCounterRef.current += 1
+    const tempUserId = `temp-u-${msgCounterRef.current}`
+    const tempUserMsg = {
+      id: tempUserId,
+      conversationId: activeConversationId,
+      role: 'user',
+      text,
+      sources: [],
+    }
+
+    const initialConvId = activeConversationId
+    let resolvedConvId = initialConvId
+
+    // Show user's message immediately — even before createTutorConversation() resolves!
+    if (!initialConvId) {
+      setPendingDraft({ docId: documentId, message: tempUserMsg })
+    } else {
+      setMsgState((prev) => ({
+        convId: initialConvId,
+        items: [...(prev.convId === initialConvId ? prev.items : []), tempUserMsg],
+        loading: false,
+        error: '',
+      }))
+    }
 
     try {
-      if (!targetConvId) {
+      if (!resolvedConvId) {
         const created = await createTutorConversation(authFetch, { documentId })
         if (!created?.id) {
           throw new Error('Could not start a new MissT Tutor conversation.')
         }
-        targetConvId = created.id
-        setConvState((prev) => ({
+        resolvedConvId = created.id
+        const nextConvItems = [
+          created,
+          ...(convState.docId === documentId
+            ? convState.items.filter((c) => c.id !== created.id)
+            : []),
+        ]
+        conversationListCache.set(`${userId}:${documentId}`, nextConvItems)
+        setConvState({
           docId: documentId,
-          items: [created, ...(prev.docId === documentId ? prev.items.filter((c) => c.id !== created.id) : [])],
+          items: nextConvItems,
           activeId: created.id,
           draftNew: false,
           loading: false,
           error: '',
-        }))
+        })
         setMsgState({
-          convId: targetConvId,
-          items: [],
+          convId: resolvedConvId,
+          items: [{ ...tempUserMsg, conversationId: resolvedConvId }],
           loading: false,
           error: '',
         })
+        setPendingDraft({ docId: null, message: null })
       }
 
-      msgCounterRef.current += 1
-      tempUserId = `temp-u-${msgCounterRef.current}`
-      const tempUserMsg = {
-        id: tempUserId,
-        conversationId: targetConvId,
-        role: 'user',
-        text,
-        sources: [],
-      }
-      setMsgState((prev) => ({
-        convId: targetConvId,
-        items: [...(prev.convId === targetConvId ? prev.items : []), tempUserMsg],
-        loading: false,
-        error: '',
-      }))
-
-      const data = await sendTutorMessage(authFetch, targetConvId, text)
+      const activeId = resolvedConvId
+      const data = await sendTutorMessage(authFetch, activeId, text)
       const persistedUser = data?.userMessage ?? tempUserMsg
       const persistedAssistant = data?.assistantMessage ?? null
 
       setMsgState((prev) => {
-        if (prev.convId !== targetConvId) return prev
+        if (prev.convId !== activeId) return prev
         const withoutTemp = prev.items.filter((m) => m.id !== tempUserId)
+        const nextItems = persistedAssistant
+          ? [...withoutTemp, persistedUser, persistedAssistant]
+          : [...withoutTemp, persistedUser]
+        conversationMessagesCache.set(`${userId}:${activeId}`, nextItems)
         return {
-          convId: targetConvId,
-          items: persistedAssistant
-            ? [...withoutTemp, persistedUser, persistedAssistant]
-            : [...withoutTemp, persistedUser],
+          convId: activeId,
+          items: nextItems,
           loading: false,
           error: '',
         }
@@ -432,19 +554,23 @@ export function MissTAIPanel({
                 ? existing.messageCount + 2
                 : 2,
           }
+          const nextItems = [
+            updatedItem,
+            ...prev.items.filter((c) => c.id !== data.conversation.id),
+          ]
+          conversationListCache.set(`${userId}:${documentId}`, nextItems)
           return {
             ...prev,
-            items: [
-              updatedItem,
-              ...prev.items.filter((c) => c.id !== data.conversation.id),
-            ],
+            items: nextItems,
           }
         })
       }
     } catch (err) {
-      if (tempUserId) {
+      setPendingDraft({ docId: null, message: null })
+      const rollbackConvId = resolvedConvId
+      if (rollbackConvId) {
         setMsgState((prev) =>
-          prev.convId === targetConvId
+          prev.convId === rollbackConvId
             ? { ...prev, items: prev.items.filter((m) => m.id !== tempUserId) }
             : prev,
         )
@@ -493,11 +619,18 @@ export function MissTAIPanel({
   const notReadyNotice =
     hasBackendDoc && !isDocReady
       ? documentStatus === 'processing'
-        ? 'This PDF is still being indexed. MissT Tutor will unlock automatically once ready.'
+        ? 'Indexing this PDF automatically... MissT Tutor will unlock once ready.'
         : documentStatus === 'failed'
           ? 'Processing failed for this PDF. Click Retry in the PDF toolbar to index it.'
           : 'Click Process PDF in the PDF toolbar to index this document before asking questions.'
       : ''
+
+  const lastAssistantIdx = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'assistant') return i
+    }
+    return -1
+  })()
 
   return (
     <aside
@@ -725,24 +858,54 @@ export function MissTAIPanel({
             )}
           </div>
         ) : (
-          messages.map((msg) => {
+          messages.map((msg, idx) => {
             const isRefusal = Boolean(msg.insufficientContext || msg.isPlaceholder)
             const msgText = msg.text ?? msg.content ?? ''
             const showUngroundedNote =
               msg.role === 'assistant' &&
               Boolean(msg.ungroundedWarning) &&
               !isRefusal
+            const isLatestAssistant = idx === lastAssistantIdx
 
             return (
               <div
                 key={msg.id}
+                ref={isLatestAssistant ? latestAssistantRef : undefined}
                 className={`misst-bubble ${
                   msg.role === 'user' ? 'user' : isRefusal ? 'refusal' : 'assistant'
                 }`}
               >
-                <p className="small" style={{ whiteSpace: 'pre-wrap' }}>
-                  {msgText}
-                </p>
+                {msg.role === 'assistant' ? (
+                  <MarkdownMessage
+                    text={msgText}
+                    sources={msg.sources}
+                    onViewSource={onViewSource}
+                  />
+                ) : (
+                  <p className="small" style={{ whiteSpace: 'pre-wrap' }}>
+                    {msgText}
+                  </p>
+                )}
+                {msg.role === 'assistant' && msg.truncated && (
+                  <p
+                    className="tiny row"
+                    role="alert"
+                    style={{
+                      gap: 5,
+                      marginTop: 8,
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      background: 'var(--yellow-bg)',
+                      border: '1px solid color-mix(in srgb, var(--yellow) 45%, transparent)',
+                    }}
+                  >
+                    <AlertTriangle size={12} />
+                    <span>
+                      Response reached the output limit and may be incomplete. Try asking about one
+                      specific section or sub-point.
+                    </span>
+                  </p>
+                )}
                 {showUngroundedNote && (
                   <p className="tiny muted row" style={{ gap: 5, marginTop: 8 }}>
                     <AlertTriangle size={12} />
@@ -778,9 +941,16 @@ export function MissTAIPanel({
         }}
       >
         <input
+          ref={composerInputRef}
           className="misst-input"
           aria-label="Ask MissT Tutor"
-          placeholder={isDocReady ? 'Ask MissT Tutor...' : 'Process this PDF to ask questions'}
+          placeholder={
+            isDocReady
+              ? 'Ask MissT Tutor...'
+              : documentStatus === 'processing'
+                ? 'Indexing PDF automatically...'
+                : 'Process this PDF to ask questions'
+          }
           disabled={!isDocReady || sending}
           value={composerValue}
           onChange={(e) => {

@@ -278,3 +278,83 @@ test("countTokens wraps SDK cleanly and resolveGeminiConfig never exposes API ke
   assert.equal(cfg.embeddingDimensions, 768);
   assert.equal("apiKey" in cfg, false);
 });
+
+test("generateGroundedAnswer handles STOP, MAX_TOKENS, SAFETY/RECITATION/BLOCKLIST, thinkingConfig, and usageMetadata", async () => {
+  const seen = [];
+  const makeMock = (payload) =>
+    createGeminiProvider({
+      apiKey: "test-key",
+      createClient: () => ({
+        models: {
+          async generateContent(params) {
+            seen.push(params);
+            return payload;
+          },
+        },
+      }),
+    });
+
+  const stopRes = await makeMock({
+    text: "Complete answer [C1].",
+    candidates: [{ finishReason: "STOP" }],
+    usageMetadata: {
+      promptTokenCount: 1200,
+      candidatesTokenCount: 400,
+      thoughtsTokenCount: 80,
+      totalTokenCount: 1680,
+    },
+  }).generateGroundedAnswer({
+    systemInstruction: "Be grounded.",
+    contents: [{ role: "user", parts: [{ text: "Q" }] }],
+    maxOutputTokens: 4096,
+    thinkingLevel: "LOW",
+  });
+
+  assert.equal(seen[0].config.maxOutputTokens, 4096);
+  assert.deepEqual(seen[0].config.thinkingConfig, { thinkingLevel: "LOW" });
+  assert.equal(stopRes.finishReason, "STOP");
+  assert.equal(stopRes.truncated, false);
+  assert.deepEqual(stopRes.usageMetadata, {
+    promptTokenCount: 1200,
+    candidatesTokenCount: 400,
+    thoughtsTokenCount: 80,
+    totalTokenCount: 1680,
+  });
+
+  const maxTokRes = await makeMock({
+    text: "Cut off mid sentence [C2",
+    candidates: [{ finishReason: "MAX_TOKENS" }],
+    usageMetadata: {
+      promptTokenCount: 2000,
+      candidatesTokenCount: 300,
+      thoughtsTokenCount: 720,
+      totalTokenCount: 3020,
+    },
+  }).generateGroundedAnswer({
+    systemInstruction: "Be grounded.",
+    contents: [{ role: "user", parts: [{ text: "Q" }] }],
+  });
+
+  assert.equal(maxTokRes.finishReason, "MAX_TOKENS");
+  assert.equal(maxTokRes.truncated, true);
+  assert.equal(maxTokRes.usageMetadata.thoughtsTokenCount, 720);
+
+  for (const reason of ["SAFETY", "RECITATION", "BLOCKLIST"]) {
+    await assert.rejects(
+      () =>
+        makeMock({
+          text: "partial unsafe text",
+          candidates: [{ finishReason: reason }],
+        }).generateGroundedAnswer({
+          systemInstruction: "Be grounded.",
+          contents: [{ role: "user", parts: [{ text: "Q" }] }],
+        }),
+      (err) =>
+        err instanceof GeminiApiError &&
+        err.code === "GEMINI_BLOCKED_RESPONSE" &&
+        err.statusCode === 502 &&
+        err.retryable === false &&
+        err.message.includes(reason),
+    );
+  }
+});

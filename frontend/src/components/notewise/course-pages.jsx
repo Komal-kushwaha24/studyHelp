@@ -570,14 +570,25 @@ export function OriginalContentTab() {
 }
 
 export function CourseNotesTab() {
-  const { course, docs, selectedDocumentIds } = useCourseWorkspace()
+  const { course, docs, selectedDocumentIds, jumpToSource, askMissT } = useCourseWorkspace()
   const activeDoc =
     (selectedDocumentIds.length === 1
       ? docs.find((d) => d.id === selectedDocumentIds[0])
       : docs[0]) || null
   const sessionKey = activeDoc ? activeDoc.backendDocumentId || activeDoc.id : course.id
 
-  return <NotesTab key={sessionKey} sessionKey={sessionKey} docName={activeDoc?.name || course.title} />
+  return (
+    <NotesTab
+      key={sessionKey}
+      sessionKey={sessionKey}
+      documentId={activeDoc?.backendDocumentId || null}
+      documentStatus={activeDoc?.status || ''}
+      isReprocessing={Boolean(activeDoc?.isReprocessing)}
+      docName={activeDoc?.name || course.title}
+      onViewSource={jumpToSource}
+      onAskMissT={askMissT}
+    />
+  )
 }
 
 export function StandaloneMissTAIPage() {
@@ -594,7 +605,7 @@ export function StandaloneMissTAIPage() {
   return (
     <PdfStudySessionWorkspace
       activeDoc={resolvedDoc ? toSessionDocumentEntry(resolvedDoc) : null}
-      pillDocuments={resolvedDoc ? [resolvedDoc] : []}
+      pillDocuments={documents}
       linkMode="callback"
       onSelectDocId={(id) => setActiveDocumentId?.(id)}
     />

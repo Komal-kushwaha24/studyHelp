@@ -258,23 +258,26 @@ function buildOverlapCarry(chunkSegments, overlapTokens, countTokens) {
 
 /**
  * Convert an accumulated list of page-tagged segments into one output chunk.
- * `pageStart` and `pageEnd` intentionally span ALL segments inside `content`
- * (including overlap) so any cited sentence in the chunk maps to a real page.
+ * Uses primary (non-overlap) segments for `pageStart` and `pageEnd` so
+ * carrying trailing overlap from page N into page N+1 never pulls `pageStart`
+ * backwards by a page when a student clicks `View ->`.
  */
 function finalizeChunk(segments, chunkIndex, countTokens) {
   const content = segments.map((s) => s.text).join("\n\n").trim();
   if (!content) return null;
 
-  let pageStart = segments[0].pageNumber;
-  let pageEnd = segments[0].pageNumber;
-  for (const seg of segments) {
+  const primarySegments = segments.filter((s) => !s.isOverlap);
+  const pageSource = primarySegments.length > 0 ? primarySegments : segments;
+  let pageStart = pageSource[0].pageNumber;
+  let pageEnd = pageSource[0].pageNumber;
+  for (const seg of pageSource) {
     if (seg.pageNumber < pageStart) pageStart = seg.pageNumber;
     if (seg.pageNumber > pageEnd) pageEnd = seg.pageNumber;
   }
 
   // Prefer the first non-overlap segment's heading so a brand-new section
   // chunk reflects its own heading rather than the trailing previous section.
-  const primarySegment = segments.find((s) => !s.isOverlap) ?? segments[0];
+  const primarySegment = primarySegments[0] ?? segments[0];
 
   return {
     chunkIndex,
@@ -296,6 +299,8 @@ export function createChunker({
   targetTokens = DEFAULT_CHUNK_TARGET_TOKENS,
   overlapTokens = DEFAULT_CHUNK_OVERLAP_TOKENS,
   charsPerToken = DEFAULT_CHARS_PER_TOKEN,
+  preferPageBoundaries = true,
+  minPageFlushRatio = 0.35,
   countTokens = (text) => estimateTokenCount(text, charsPerToken),
 } = {}) {
   if (!Number.isInteger(targetTokens) || targetTokens <= 0) {
@@ -307,6 +312,7 @@ export function createChunker({
   if (overlapTokens >= targetTokens) {
     throw new RangeError("overlapTokens must be strictly less than targetTokens.");
   }
+  const minPageFlushTokens = Math.max(1, Math.floor(targetTokens * minPageFlushRatio));
 
   /**
    * Split cleaned pages from `textCleaning.service.js` into overlapping chunks
@@ -341,6 +347,26 @@ export function createChunker({
     };
 
     for (const seg of segments) {
+      const lastPrimary = [...current].reverse().find((s) => !s.isOverlap) ?? null;
+      const crossedPage =
+        preferPageBoundaries &&
+        hasNewContent &&
+        lastPrimary &&
+        seg.pageNumber !== lastPrimary.pageNumber;
+
+      if (crossedPage) {
+        const primaryText = current
+          .filter((s) => !s.isOverlap)
+          .map((s) => s.text)
+          .join("\n\n");
+        if (countTokens(primaryText) >= minPageFlushTokens) {
+          // Flush at the page break so normal textbook pages keep exact
+          // single-page provenance (`pageStart === pageEnd`). Overlap is
+          // still carried inside `content` for LLM context continuity.
+          flushCurrent();
+        }
+      }
+
       const candidateText = [...current, seg].map((s) => s.text).join("\n\n");
       if (current.length > 0 && countTokens(candidateText) > targetTokens) {
         // Guard against an overlap-only buffer exceeding target before new content fits:

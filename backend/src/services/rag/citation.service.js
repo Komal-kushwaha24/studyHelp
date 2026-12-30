@@ -27,17 +27,85 @@ export function extractCitationIds(text) {
   return ids;
 }
 
-/**
- * Create a short, clean preview excerpt directly from PostgreSQL chunk text
- * (never from LLM-paraphrased text).
- */
-export function buildSafeExcerpt(content, maxChars = 240) {
-  const compact = String(content ?? "").replace(/\s+/g, " ").trim();
-  if (compact.length <= maxChars) return compact;
-  const sliced = compact.slice(0, maxChars);
+const EXCERPT_STOPWORDS = new Set([
+  "the", "and", "for", "that", "this", "with", "from", "are", "was", "were",
+  "have", "has", "had", "not", "but", "what", "when", "where", "which", "who",
+  "why", "how", "does", "did", "can", "could", "would", "should", "about",
+  "into", "over", "under", "between", "explain", "detail", "describe", "tell",
+  "give", "list", "notes", "pdf", "document", "using", "used", "your", "their",
+]);
+
+function extractQueryTerms(queryText) {
+  if (typeof queryText !== "string" || queryText.trim().length === 0) return [];
+  const raw = queryText.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const seen = new Set();
+  const terms = [];
+  for (const word of raw) {
+    if (word.length < 2 || EXCERPT_STOPWORDS.has(word) || seen.has(word)) continue;
+    seen.add(word);
+    terms.push(word);
+  }
+  return terms;
+}
+
+function trimToMaxChars(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  const sliced = text.slice(0, maxChars);
   const lastSpace = sliced.lastIndexOf(" ");
   const cleanCut = lastSpace > Math.floor(maxChars * 0.6) ? sliced.slice(0, lastSpace) : sliced;
   return `${cleanCut.trim()}...`;
+}
+
+/**
+ * Create a short, clean preview excerpt directly from PostgreSQL chunk text
+ * (never from LLM-paraphrased text). When `queryText` is provided, selects the
+ * sentence window with the highest query-term overlap so the preview reflects
+ * the cited topic rather than always returning the chunk's opening line.
+ */
+export function buildSafeExcerpt(content, maxChars = 240, queryText = "") {
+  const compact = String(content ?? "").replace(/\s+/g, " ").trim();
+  if (compact.length <= maxChars) return compact;
+
+  const terms = extractQueryTerms(queryText);
+  if (terms.length > 0) {
+    const sentences = compact
+      .split(/(?<=[.!?•])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (sentences.length > 1) {
+      let bestIdx = 0;
+      let bestScore = 0;
+      for (let i = 0; i < sentences.length; i += 1) {
+        const lower = sentences[i].toLowerCase();
+        const words = new Set(lower.match(/[a-z0-9]+/g) ?? []);
+        let score = 0;
+        for (const term of terms) {
+          if (words.has(term)) score += 2;
+          else if (term.length >= 4 && lower.includes(term)) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+
+      if (bestScore > 0) {
+        let excerpt = sentences[bestIdx];
+        let nextIdx = bestIdx + 1;
+        while (nextIdx < sentences.length && excerpt.length + 1 + sentences[nextIdx].length <= maxChars) {
+          excerpt = `${excerpt} ${sentences[nextIdx]}`;
+          nextIdx += 1;
+        }
+        const prefix = bestIdx > 0 ? "..." : "";
+        const suffix = nextIdx < sentences.length && !excerpt.endsWith("...") ? "..." : "";
+        const body = trimToMaxChars(excerpt, Math.max(40, maxChars - prefix.length - suffix.length));
+        return `${prefix}${body}${body.endsWith("...") ? "" : suffix}`;
+      }
+    }
+  }
+
+  return trimToMaxChars(compact, maxChars);
 }
 
 /**
@@ -74,6 +142,8 @@ export function validateAndFormatCitations({
   chunkMap,
   pageCount = null,
   maxExcerptChars = 240,
+  question = "",
+  truncated = false,
 }) {
   const raw = typeof answerText === "string" ? answerText.trim() : "";
 
@@ -113,10 +183,13 @@ export function validateAndFormatCitations({
       pageStart: chunk.pageStart,
       pageEnd: chunk.pageEnd,
       sectionHeading: chunk.sectionHeading ?? null,
-      excerpt: buildSafeExcerpt(chunk.content, maxExcerptChars),
+      excerpt: buildSafeExcerpt(chunk.content, maxExcerptChars, question),
       similarity: chunk.similarity,
     });
   }
+
+  // Sort deterministically by citation number (`C1, C2, C3, ...`) for clean UI display.
+  sources.sort((a, b) => Number(a.citationId.slice(1)) - Number(b.citationId.slice(1)));
 
   // Strip fabricated/invalid citation IDs (preserving valid siblings inside `[C1, C99]`).
   let cleanAnswer = raw;
@@ -132,6 +205,14 @@ export function validateAndFormatCitations({
       })
       .replace(/[ \t]{2,}/g, " ")
       .replace(/\s+([.,;:!?])/g, "$1")
+      .trim();
+  }
+
+  // Only when generation hit MAX_TOKENS, trim an unclosed trailing citation stub
+  // (e.g. `[C` or `[C2` or `[C1, `) without ever altering valid closed citations.
+  if (truncated) {
+    cleanAnswer = cleanAnswer
+      .replace(/[ \t]*\[(?:C\d*(?:\s*,\s*C?\d*)*)?$/i, "")
       .trim();
   }
 

@@ -4,11 +4,13 @@ const AUTH_API_BASE = '/api/auth'
  * Structured error returned from StudyHelp backend API requests.
  */
 export class ApiError extends Error {
-  constructor(message, { status = 500, errors = [] } = {}) {
+  constructor(message, { status = 500, errors = [], code = null, data = null } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.errors = errors
+    this.code = code
+    this.data = data
   }
 }
 
@@ -50,7 +52,12 @@ function buildApiError(status, payload, fallbackMessage) {
       ? payload.message
       : nonJsonFallback)
 
-  return new ApiError(message, { status, errors: fieldErrors })
+  return new ApiError(message, {
+    status,
+    errors: fieldErrors,
+    code: typeof payload?.code === 'string' ? payload.code : null,
+    data: payload && typeof payload === 'object' ? payload : null,
+  })
 }
 
 async function requestJson(url, options = {}, fallbackMessage = 'Request failed.') {

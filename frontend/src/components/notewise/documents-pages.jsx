@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
@@ -782,6 +782,16 @@ export function PdfStudySessionWorkspace({
   const [uploadOpen, setUploadOpen] = useState(false)
   const [localTab, setLocalTab] = useState('original')
   const [pageJump, setPageJump] = useState({ page: null, nonce: 0 })
+  const [pendingMissTPrompt, setPendingMissTPrompt] = useState(null)
+
+  const askMissT = useCallback(
+    (promptText) => {
+      if (focusedReading) setFocusedReading(false)
+      setPendingMissTPrompt(promptText)
+    },
+    [focusedReading, setFocusedReading],
+  )
+  const consumePendingPrompt = useCallback(() => setPendingMissTPrompt(null), [])
 
   const liveBackendDoc = activeDoc?.backendDocumentId
     ? documents.find((d) => d.id === activeDoc.backendDocumentId)
@@ -957,7 +967,16 @@ export function PdfStudySessionWorkspace({
               pageJumpNonce={pageJump.nonce}
             />
           ) : (
-            <NotesTab key={sessionKey} sessionKey={sessionKey} docName={resolvedDoc.name} />
+            <NotesTab
+              key={sessionKey}
+              sessionKey={sessionKey}
+              documentId={resolvedDoc?.backendDocumentId || null}
+              documentStatus={resolvedDoc?.status || ''}
+              isReprocessing={Boolean(resolvedDoc?.isReprocessing)}
+              docName={resolvedDoc.name}
+              onViewSource={handleViewSource}
+              onAskMissT={askMissT}
+            />
           )}
         </div>
 
@@ -974,6 +993,8 @@ export function PdfStudySessionWorkspace({
             totalCount={pillDocuments.length}
             onViewSource={handleViewSource}
             onCollapse={() => setFocusedReading(true)}
+            pendingPrompt={pendingMissTPrompt}
+            onConsumePendingPrompt={consumePendingPrompt}
           />
         ) : (
           <button

@@ -6,7 +6,7 @@ import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/dropd
 import { clearInMemoryWorkspaceCache } from './app-state';
 import { useAuth } from './auth-context';
 const tools = [
-    { id: 'tutor', label: 'MissT AI', icon: MessageCircle },
+    { id: 'tutor', label: 'MissT Tutor', icon: MessageCircle },
     { id: 'quiz', label: 'Quizzes', icon: Target },
     { id: 'cards', label: 'Flashcards', icon: Layers3 },
     { id: 'insights', label: 'Insights', icon: TrendingUp },
@@ -146,7 +146,7 @@ function TutorPreview() {
         </span>
         <div>
           <div className="nw-answer-label">
-            MISST AI <span>·</span> DOCUMENT-GROUNDED ASSISTANT
+            MISST TUTOR <span>·</span> DOCUMENT-GROUNDED ASSISTANT
           </div>
           <p>Think of a neural network like a team of tiny decision-makers.</p>
           <p>
@@ -159,7 +159,7 @@ function TutorPreview() {
         </div>
       </div>
       <div className="nw-chat-input">
-        Ask MissT AI a follow-up question...{' '}
+        Ask MissT Tutor a follow-up question...{' '}
         <span>
           <ArrowUpRight size={14}/>
         </span>
@@ -284,7 +284,7 @@ function ProductWindow() {
               </div>
               <h3>
                 {active === 'tutor'
-            ? 'Meet MissT AI'
+            ? 'Meet MissT Tutor'
             : active === 'quiz'
                 ? 'Practice makes progress'
                 : active === 'cards'
@@ -333,7 +333,7 @@ function Hero() {
             <span>
               <Sparkles size={13}/>
             </span>{' '}
-            YOUR STUDY MATERIAL, GUIDED BY MISST AI <ArrowUpRight size={13}/>
+            YOUR STUDY MATERIAL, GUIDED BY MISST TUTOR <ArrowUpRight size={13}/>
           </motion.div>
           <motion.h1 variants={rise}>
             Your notes.
@@ -372,7 +372,7 @@ function Hero() {
               <Sparkles size={17}/>
             </span>
             <div>
-              <strong>Ask MissT AI</strong>
+              <strong>Ask MissT Tutor</strong>
               <small>grounded in your course pages</small>
             </div>
             <ArrowUpRight size={14}/>
@@ -425,7 +425,7 @@ function Toolkit() {
               <em>Connect</em> your study flow.
             </>}>
           Instead of scattered PDFs, random search tabs, manual summaries, and guesswork, StudyHelp
-          brings your library, MissT AI document Q&A, practice, and progress together.
+          brings your library, MissT Tutor document Q&A, practice, and progress together.
         </SectionIntro>
 
         <div className="nw-feature-grid">
@@ -434,18 +434,18 @@ function Toolkit() {
               <span className="nw-feature-icon">
                 <Sparkles size={19}/>
               </span>
-              <span className="nw-feature-index">01 / MISST AI DOCUMENT ASSISTANT</span>
+              <span className="nw-feature-index">01 / MISST TUTOR DOCUMENT ASSISTANT</span>
               <h3>
                 Curiosity, meet
                 <br />
-                MissT AI.
+                MissT Tutor.
               </h3>
               <p>
                 Explore clear explanations anchored in your selected documents with source
                 citations and page references.
               </p>
               <Link to="/tutor">
-                Meet MissT AI <ArrowUpRight size={16}/>
+                Meet MissT Tutor <ArrowUpRight size={16}/>
               </Link>
             </div>
             <div className="nw-feature-visual">
@@ -625,7 +625,7 @@ const workflowSteps = [
         n: '02',
         icon: Sparkles,
         title: 'Understand',
-        text: 'Explore structured summaries and document-grounded answers with MissT AI.',
+        text: 'Explore structured summaries and document-grounded answers with MissT Tutor.',
     },
     {
         n: '03',
@@ -684,7 +684,7 @@ function Closing() {
             when you <em>get it.</em>
           </h2>
           <p>
-            Explore the StudyHelp frontend UI—from uploaded notes and MissT AI to quizzes and learning
+            Explore the StudyHelp frontend UI—from uploaded notes and MissT Tutor to quizzes and learning
             analytics.
           </p>
           <Link to="/dashboard" className="nw-button nw-button-light">
@@ -731,7 +731,7 @@ function Footer() {
         </div>
         <div className="nw-footer-bottom">
           <span>© 2026 STUDYHELP</span>
-          <span>WITH MISST AI · DOCUMENT-GROUNDED LEARNING PLATFORM</span>
+          <span>WITH MISST TUTOR · DOCUMENT-GROUNDED LEARNING PLATFORM</span>
           <span>FRONTEND PREVIEW</span>
         </div>
       </div>
@@ -745,7 +745,7 @@ export function PremiumLanding() {
         <div className="nw-marquee" aria-hidden="true">
           <div>
             {Array.from({ length: 2 }, (_, i) => (<span key={i}>
-                UPLOAD YOUR MATERIAL <i>✳</i> UNDERSTAND WITH MISST AI <i>✳</i> PRACTICE ACTIVELY{' '}
+                UPLOAD YOUR MATERIAL <i>✳</i> UNDERSTAND WITH MISST TUTOR <i>✳</i> PRACTICE ACTIVELY{' '}
                 <i>✳</i> EVALUATE WEAK TOPICS <i>✳</i> IMPROVE EVERY SESSION <i>✳</i>
               </span>))}
           </div>

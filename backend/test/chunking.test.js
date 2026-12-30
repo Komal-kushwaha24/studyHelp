@@ -138,3 +138,24 @@ test("createChunker and resolveChunkingConfig reject invalid bounds and handle e
     { targetTokens: 200, overlapTokens: 0, charsPerToken: 4 },
   );
 });
+
+test("chunkCleanedPages flushes substantial pages at page boundaries so View -> lands on the exact page", () => {
+  const chunker = createChunker({ targetTokens: 60, overlapTokens: 10 });
+  const result = chunker.chunkCleanedPages([
+    {
+      pageNumber: 7,
+      text: "Transport layer ensures reliable end-to-end message delivery across the network with error checking and flow control mechanisms.",
+    },
+    {
+      pageNumber: 8,
+      text: "Application layer enables end users to access network services such as HTTP web browsing and DNS name resolution.",
+    },
+  ]);
+
+  assert.equal(result.chunks.length, 2);
+  assert.equal(result.chunks[0].pageStart, 7);
+  assert.equal(result.chunks[0].pageEnd, 7);
+  // Overlap may still sit inside chunk 1 content, while primary pageStart stays strictly 8!
+  assert.equal(result.chunks[1].pageStart, 8);
+  assert.equal(result.chunks[1].pageEnd, 8);
+});

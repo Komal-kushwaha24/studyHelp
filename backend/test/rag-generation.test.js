@@ -138,6 +138,27 @@ test("validateAndFormatCitations enforces provenance, strips fabricated [C99], f
   assert.deepEqual(grouped.sources.map((s) => s.citationId), ["C1", "C2"]);
   assert.deepEqual(grouped.droppedCitationIds, ["C99"]);
   assert.equal(grouped.answer, "TCP checks errors [C1] and acknowledges packets [C2, C1].");
+
+  // Query-aware excerpt picks the relevant sentence instead of always slicing char 0.
+  const mixedChunk =
+    "Application layer lets users access email and web pages across the internet with HTTP and FTP protocols. " +
+    "The session layer establishes and terminates connections. " +
+    "UDP uses simple checksums without retransmission and runs faster than TCP for lightweight datagrams.";
+  const focused = buildSafeExcerpt(mixedChunk, 120, "How does UDP error checking work?");
+  assert.match(focused, /UDP uses simple checksums/i);
+  assert.doesNotMatch(focused, /^Application layer/);
+
+  // Returned sources are sorted numerically (C1 before C3) regardless of prose order.
+  const ordered = validateAndFormatCitations({
+    answerText: "First mention [C3], second mention [C1].",
+    chunkMap: new Map([
+      ["C1", { ...makeChunk({ chunkId: "id-1", pageStart: 1, pageEnd: 1 }), citationId: "C1" }],
+      ["C3", { ...makeChunk({ chunkId: "id-3", pageStart: 3, pageEnd: 3 }), citationId: "C3" }],
+    ]),
+    pageCount: 5,
+    question: "test",
+  });
+  assert.deepEqual(ordered.sources.map((s) => s.citationId), ["C1", "C3"]);
 });
 
 test("ragService skips Gemini completely when retrieval returns zero chunks", async () => {
@@ -198,7 +219,61 @@ test("ragService runs retrieve -> prompt -> generate -> verify provenance end-to
   assert.equal(res.sources[0].pageNumber, 2);
   assert.equal(res.model, "gemini-flash-latest");
   assert.equal(receivedArgs.temperature, 0.2);
-  assert.equal(receivedArgs.maxOutputTokens, 1024);
+  assert.equal(receivedArgs.maxOutputTokens, 4096);
+  assert.equal(receivedArgs.thinkingLevel, "LOW");
+});
+
+test("ragService propagates MAX_TOKENS truncation metadata and strips dangling citation stub only when truncated", async () => {
+  const usage = {
+    promptTokenCount: 2063,
+    candidatesTokenCount: 361,
+    thoughtsTokenCount: 659,
+    totalTokenCount: 3083,
+  };
+  const service = createRagService({
+    retrieve: async () => ({
+      chunks: [makeChunk({ pageStart: 23, pageEnd: 23 })],
+      topK: 4,
+      minSimilarity: 0,
+    }),
+    gemini: {
+      async generateGroundedAnswer() {
+        return {
+          text: "Framing works with headers [C1]. Flow control coordinates [C",
+          model: "gemini-3-flash-preview",
+          finishReason: "MAX_TOKENS",
+          truncated: true,
+          usageMetadata: usage,
+        };
+      },
+    },
+    config: resolveGenerationConfig({}),
+  });
+
+  const res = await service.answerDocumentQuestion({
+    userId: "u1",
+    documentId: "doc-1",
+    question: "Explain DLL functions",
+    pageCount: 39,
+  });
+
+  assert.equal(res.finishReason, "MAX_TOKENS");
+  assert.equal(res.truncated, true);
+  assert.deepEqual(res.usageMetadata, usage);
+  assert.equal(res.sources.length, 1);
+  assert.equal(res.sources[0].citationId, "C1");
+  assert.equal(res.answer, "Framing works with headers [C1]. Flow control coordinates");
+  assert.equal(res.answer.endsWith("[C"), false);
+
+  // When NOT truncated, existing citation validation stays untouched.
+  const complete = validateAndFormatCitations({
+    answerText: "Normal text [C1].",
+    chunkMap: new Map([["C1", { ...makeChunk({ pageStart: 2, pageEnd: 2 }), citationId: "C1" }]]),
+    pageCount: 10,
+    truncated: false,
+  });
+  assert.equal(complete.answer, "Normal text [C1].");
+  assert.equal(complete.sources.length, 1);
 });
 
 test("geminiProvider.generateGroundedAnswer passes systemInstruction, zero tools, and rejects empty output", async () => {
