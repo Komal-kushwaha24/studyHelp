@@ -4,6 +4,7 @@ import express from "express";
 import { ragConfig } from "./config/rag.js";
 import authRoutes from "./routes/auth.routes.js";
 import documentRoutes from "./routes/document.routes.js";
+import flashcardRoutes from "./routes/flashcard.routes.js";
 import quizRoutes from "./routes/quiz.routes.js";
 import studySessionRoutes from "./routes/studySession.routes.js";
 import tutorRoutes from "./routes/tutor.routes.js";
@@ -27,6 +28,7 @@ app.use("/api/documents", documentRoutes);
 app.use("/api/study-sessions", studySessionRoutes);
 app.use("/api/tutor", tutorRoutes);
 app.use("/api/quizzes", quizRoutes);
+app.use("/api/flashcards", flashcardRoutes);
 app.use("/api", (req, res) => {
   res.status(404).json({
     success: false,

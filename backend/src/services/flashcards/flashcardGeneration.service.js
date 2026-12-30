@@ -6,11 +6,36 @@ import {
   QuizContextError,
   selectRepresentativeChunks,
 } from "../quiz/contextSelection.service.js";
+import {
+  FLASHCARD_COUNTS,
+  validateGeneratedFlashcardsPayload,
+} from "../../validation/flashcard.schema.js";
 
-export const FLASHCARD_COUNTS = Object.freeze([10, 15, 20, 30]);
+export { FLASHCARD_COUNTS };
 export const DEFAULT_FLASHCARD_COUNT = 10;
 export const DEFAULT_FLASHCARD_CONTEXT_TOKEN_BUDGET = 4500;
 export const DEFAULT_FLASHCARD_TIMEOUT_MS = 60_000;
+export const DEFAULT_MAX_FLASHCARD_VALIDATION_RETRIES = 1;
+
+/**
+ * Sum nullable SDK token counters across attempts without fabricating missing counts.
+ */
+function accumulateUsage(current, nextUsage) {
+  if (!nextUsage) return current;
+
+  const addNullable = (a, b) => {
+    if (typeof b === "number" && Number.isFinite(b)) {
+      return (typeof a === "number" ? a : 0) + b;
+    }
+    return a;
+  };
+
+  return {
+    inputTokens: addNullable(current.inputTokens, nextUsage.inputTokens),
+    outputTokens: addNullable(current.outputTokens, nextUsage.outputTokens),
+    totalTokens: addNullable(current.totalTokens, nextUsage.totalTokens),
+  };
+}
 
 /**
  * JSON Schema passed to Gemini `responseJsonSchema` to constrain structured
@@ -202,12 +227,13 @@ export function createFlashcardGenerationService({
   documentRepo = documentRepository,
   flashcardRepo = flashcardRepository,
   selectContext = selectRepresentativeChunks,
+  maxValidationRetries = DEFAULT_MAX_FLASHCARD_VALIDATION_RETRIES,
   now = () => Date.now(),
 } = {}) {
   /**
-   * Generate structured flashcard candidates from supplied chunks using the
-   * shared Gemini provider. Full Zod validation & bounded recovery are wired
-   * in Phase 3.
+   * Generate, strictly validate with Zod, and normalize flashcards grounded
+   * in supplied chunks. Uses bounded retries on malformed JSON or validation
+   * mismatches and never returns invalid or partial output.
    */
   async function generateFlashcards({
     chunks,
@@ -239,7 +265,7 @@ export function createFlashcardGenerationService({
       );
     }
 
-    const prompt = buildFlashcardGenerationPrompt({
+    const basePrompt = buildFlashcardGenerationPrompt({
       chunks: nonEmptyChunks,
       totalCards,
       documentTitle,
@@ -247,65 +273,109 @@ export function createFlashcardGenerationService({
     const thinkingConfig = resolveFlashcardThinkingConfig(gemini?.llmModel);
     const effectiveMaxOutputTokens =
       maxOutputTokens ?? resolveFlashcardMaxOutputTokens(totalCards);
+    const maxAttempts = 1 + Math.max(0, maxValidationRetries);
+
+    let cumulativeUsage = {
+      inputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+    };
+    let lastModel = null;
+    let lastFailure = null;
+    let activeContents = basePrompt.contents;
     const startedAt = now();
 
-    const response = await gemini.generateStructuredJson({
-      systemInstruction: prompt.systemInstruction,
-      contents: prompt.contents,
-      responseJsonSchema: FLASHCARD_RESPONSE_JSON_SCHEMA,
-      maxOutputTokens: effectiveMaxOutputTokens,
-      timeoutMs: DEFAULT_FLASHCARD_TIMEOUT_MS,
-      maxRetries: 1,
-      ...(thinkingConfig ? { thinkingConfig } : {}),
-    });
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const response = await gemini.generateStructuredJson({
+        systemInstruction: basePrompt.systemInstruction,
+        contents: activeContents,
+        responseJsonSchema: FLASHCARD_RESPONSE_JSON_SCHEMA,
+        maxOutputTokens: effectiveMaxOutputTokens,
+        timeoutMs: DEFAULT_FLASHCARD_TIMEOUT_MS,
+        maxRetries: 1,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+      });
 
-    let parsed;
-    try {
-      parsed = JSON.parse(response.text);
-    } catch {
-      throw new FlashcardGenerationError(
-        "Gemini returned invalid JSON for flashcards.",
-        {
+      lastModel = response.model ?? lastModel;
+      cumulativeUsage = accumulateUsage(cumulativeUsage, response.usageMetadata);
+
+      let parsed;
+      try {
+        parsed = JSON.parse(response.text);
+      } catch {
+        lastFailure = {
           code: "MALFORMED_FLASHCARD_JSON",
-          statusCode: 502,
+          message: "Gemini returned invalid JSON for flashcards.",
           details: ["Response was not valid JSON."],
-        },
-      );
+        };
+        if (attempt + 1 < maxAttempts) {
+          activeContents = [
+            ...basePrompt.contents,
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "Your previous response was not valid JSON. Return ONLY valid JSON matching the exact schema.",
+                },
+              ],
+            },
+          ];
+          continue;
+        }
+        break;
+      }
+
+      const validation = validateGeneratedFlashcardsPayload(parsed, {
+        totalCards,
+        chunkMap: basePrompt.chunkMap,
+        fallbackTitle: documentTitle || "Study Flashcards",
+      });
+
+      if (validation.ok) {
+        return {
+          title: validation.title,
+          flashcards: validation.flashcards,
+          totalCards,
+          telemetry: {
+            model: lastModel,
+            inputTokens: cumulativeUsage.inputTokens,
+            outputTokens: cumulativeUsage.outputTokens,
+            totalTokens: cumulativeUsage.totalTokens,
+            latencyMs: Math.max(0, now() - startedAt),
+            retries: attempt,
+          },
+        };
+      }
+
+      lastFailure = {
+        code: "INVALID_FLASHCARD_OUTPUT",
+        message: "Generated flashcards failed validation rules.",
+        details: validation.errors,
+      };
+
+      if (attempt + 1 < maxAttempts) {
+        activeContents = [
+          ...basePrompt.contents,
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Your previous response failed validation:\n- ${validation.errors.slice(0, 6).join("\n- ")}\nRegenerate the complete flashcard deck JSON fixing every issue.`,
+              },
+            ],
+          },
+        ];
+      }
     }
 
-    const rawCards = Array.isArray(parsed?.flashcards) ? parsed.flashcards : [];
-    const flashcards = rawCards.map((card, idx) => {
-      const refId = typeof card?.sourceChunkId === "string" ? card.sourceChunkId.trim() : "";
-      const mapped = prompt.chunkMap.get(refId) ?? null;
-      return {
-        cardIndex: idx,
-        front: typeof card?.front === "string" ? card.front.trim() : "",
-        back: typeof card?.back === "string" ? card.back.trim() : "",
-        sourceRef: refId,
-        sourceChunkId: mapped?.chunkId ?? null,
-        sourcePageStart: mapped?.pageStart ?? null,
-        sourcePageEnd: mapped?.pageEnd ?? null,
-      };
-    });
-
-    const title =
-      typeof parsed?.title === "string" && parsed.title.trim().length > 0
-        ? parsed.title.trim().slice(0, 120)
-        : (documentTitle || "Study Flashcards").slice(0, 120);
-
-    return {
-      title,
-      flashcards,
-      totalCards,
-      telemetry: {
-        model: response.model ?? null,
-        inputTokens: response.usageMetadata?.inputTokens ?? null,
-        outputTokens: response.usageMetadata?.outputTokens ?? null,
-        totalTokens: response.usageMetadata?.totalTokens ?? null,
-        latencyMs: Math.max(0, now() - startedAt),
-        retries: 0,
+    throw new FlashcardGenerationError(
+      lastFailure?.message || "Failed to generate valid flashcards.",
+      {
+        code: lastFailure?.code || "FLASHCARD_GENERATION_FAILED",
+        statusCode: 502,
+        details: lastFailure?.details ?? [],
       },
-    };
+    );
   }
 
   /**
