@@ -68,6 +68,7 @@ export function createFlashcardService({
         userId,
         documentId,
         studySessionId: studySessionId ?? null,
+        sourceIngestionId: generated.sourceIngestionId ?? null,
         title: generated.title,
         flashcards: generated.flashcards,
       });

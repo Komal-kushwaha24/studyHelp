@@ -2,11 +2,19 @@ import { query, withTransaction } from "../config/database.js";
 
 function normalizeDeckRow(row) {
   if (!row) return null;
+  const sourceIngestionId = row.source_ingestion_id ?? null;
+  const activeIngestionId = row.active_ingestion_id ?? null;
+  const isStale = Boolean(
+    sourceIngestionId && activeIngestionId && sourceIngestionId !== activeIngestionId,
+  );
   return {
     id: row.id,
     userId: row.user_id,
     documentId: row.document_id,
     studySessionId: row.study_session_id ?? null,
+    sourceIngestionId,
+    isStale,
+    isLegacyUnknownSource: sourceIngestionId === null,
     documentTitle: row.document_title ?? null,
     title: row.title,
     cardCount:
@@ -132,15 +140,16 @@ export function createFlashcardRepository({
     userId,
     documentId,
     studySessionId = null,
+    sourceIngestionId = null,
     title,
     flashcards,
   }) {
     return runInTransaction(async (txQuery) => {
       const deckRows = await txQuery(
-        `INSERT INTO public.flashcard_decks (user_id, document_id, study_session_id, title)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, user_id, document_id, study_session_id, title, created_at, updated_at`,
-        [userId, documentId, studySessionId ?? null, title],
+        `INSERT INTO public.flashcard_decks (user_id, document_id, study_session_id, source_ingestion_id, title)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, user_id, document_id, study_session_id, source_ingestion_id, title, created_at, updated_at`,
+        [userId, documentId, studySessionId ?? null, sourceIngestionId ?? null, title],
       );
 
       const deckRow = deckRows[0];
@@ -210,10 +219,12 @@ export function createFlashcardRepository({
          d.user_id,
          d.document_id,
          d.study_session_id,
+         d.source_ingestion_id,
          d.title,
          d.created_at,
          d.updated_at,
          doc.title AS document_title,
+         doc.active_ingestion_id,
          COUNT(f.id)::int AS card_count
        FROM public.flashcard_decks AS d
        INNER JOIN public.documents AS doc
@@ -222,7 +233,7 @@ export function createFlashcardRepository({
        LEFT JOIN public.flashcards AS f
          ON f.deck_id = d.id
        WHERE d.user_id = $1${hasSessionFilter ? "\n         AND d.study_session_id = $2" : ""}
-       GROUP BY d.id, doc.title
+       GROUP BY d.id, doc.title, doc.active_ingestion_id
        ORDER BY d.created_at DESC, d.id DESC`,
       hasSessionFilter ? [userId, studySessionId] : [userId],
     );
@@ -240,10 +251,12 @@ export function createFlashcardRepository({
          d.user_id,
          d.document_id,
          d.study_session_id,
+         d.source_ingestion_id,
          d.title,
          d.created_at,
          d.updated_at,
          doc.title AS document_title,
+         doc.active_ingestion_id,
          (
            SELECT COUNT(*)::int
            FROM public.flashcards AS f

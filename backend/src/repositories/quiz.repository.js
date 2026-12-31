@@ -2,11 +2,19 @@ import { query, withTransaction } from "../config/database.js";
 
 function normalizeQuizRow(row) {
   if (!row) return null;
+  const sourceIngestionId = row.source_ingestion_id ?? null;
+  const activeIngestionId = row.active_ingestion_id ?? null;
+  const isStale = Boolean(
+    sourceIngestionId && activeIngestionId && sourceIngestionId !== activeIngestionId,
+  );
   return {
     id: row.id,
     userId: row.user_id,
     documentId: row.document_id,
     studySessionId: row.study_session_id ?? null,
+    sourceIngestionId,
+    isStale,
+    isLegacyUnknownSource: sourceIngestionId === null,
     documentTitle: row.document_title ?? null,
     totalQuestions: row.total_questions,
     mcqCount: row.mcq_count,
@@ -168,6 +176,7 @@ export function createQuizRepository({
     userId,
     documentId,
     studySessionId = null,
+    sourceIngestionId = null,
     totalQuestions,
     mcqCount,
     trueFalseCount,
@@ -181,6 +190,7 @@ export function createQuizRepository({
            user_id,
            document_id,
            study_session_id,
+           source_ingestion_id,
            total_questions,
            mcq_count,
            true_false_count,
@@ -188,12 +198,13 @@ export function createQuizRepository({
            status,
            generation_metadata
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8::jsonb)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ready', $9::jsonb)
          RETURNING
            id,
            user_id,
            document_id,
            study_session_id,
+           source_ingestion_id,
            total_questions,
            mcq_count,
            true_false_count,
@@ -205,6 +216,7 @@ export function createQuizRepository({
           userId,
           documentId,
           studySessionId ?? null,
+          sourceIngestionId ?? null,
           totalQuestions,
           mcqCount,
           trueFalseCount,
@@ -285,6 +297,7 @@ export function createQuizRepository({
          q.user_id,
          q.document_id,
          q.study_session_id,
+         q.source_ingestion_id,
          q.total_questions,
          q.mcq_count,
          q.true_false_count,
@@ -293,6 +306,7 @@ export function createQuizRepository({
          q.generation_metadata,
          q.created_at,
          d.title AS document_title,
+         d.active_ingestion_id,
          (
            SELECT COUNT(*)::int
            FROM public.quiz_attempts AS a
@@ -510,6 +524,7 @@ export function createQuizRepository({
          q.user_id,
          q.document_id,
          q.study_session_id,
+         q.source_ingestion_id,
          q.total_questions,
          q.mcq_count,
          q.true_false_count,
@@ -517,7 +532,8 @@ export function createQuizRepository({
          q.status,
          q.generation_metadata,
          q.created_at,
-         d.title AS document_title
+         d.title AS document_title,
+         d.active_ingestion_id
        FROM public.quizzes AS q
        INNER JOIN public.documents AS d
          ON d.user_id = q.user_id
@@ -581,6 +597,9 @@ export function createQuizRepository({
         quizId: quiz.id,
         documentId: quiz.documentId,
         studySessionId: quiz.studySessionId ?? null,
+        sourceIngestionId: quiz.sourceIngestionId,
+        isStale: quiz.isStale,
+        isLegacyUnknownSource: quiz.isLegacyUnknownSource,
         documentTitle: quiz.documentTitle,
         totalQuestions: quiz.totalQuestions,
         mcqCount: quiz.mcqCount,

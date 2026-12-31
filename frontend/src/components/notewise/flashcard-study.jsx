@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -331,6 +332,16 @@ export function FlashcardStudy({ deckId }) {
           </button>
         </div>
       </div>
+
+      {deck.isStale && (
+        <div className="inline-alert inline-alert--warning" role="status">
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>
+            The source PDF was reprocessed after this deck was generated. Your saved cards are kept;
+            generate a new deck for the latest content.
+          </span>
+        </div>
+      )}
 
       {/* Empty Deck State */}
       {cards.length === 0 ? (

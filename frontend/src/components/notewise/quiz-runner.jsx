@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -203,6 +204,16 @@ function QuizAttemptView({ quizId, sessionId = '' }) {
           </Badge>
         </div>
       </div>
+
+      {quiz.isStale && (
+        <div className="inline-alert inline-alert--warning" role="status">
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>
+            The source PDF was reprocessed after this quiz was generated. Existing questions and
+            attempts are preserved; generate a new quiz for the latest content.
+          </span>
+        </div>
+      )}
 
       {/* Sleek Question Card */}
       <div className="sh-card p-6 sm:p-7 stack gap-5">
@@ -514,6 +525,15 @@ function QuizResultView({ quizId, attemptId, sessionId = '' }) {
 
   return (
     <div className="reveal max-w-4xl mx-auto stack gap-5">
+      {quiz.isStale && (
+        <div className="inline-alert inline-alert--warning" role="status">
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>
+            The source PDF was reprocessed after this quiz was generated. Past scores and review
+            explanations remain preserved.
+          </span>
+        </div>
+      )}
       {/* Results Hero Card */}
       <div className="sh-card p-6 stack gap-5">
         <div className="between flex-wrap gap-4">

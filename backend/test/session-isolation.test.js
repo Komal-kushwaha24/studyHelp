@@ -104,12 +104,13 @@ function createSharedIsolationDb() {
     }
 
     if (q.startsWith("INSERT INTO public.quizzes")) {
-      const [user_id, document_id, study_session_id, total_questions, mcq_count, true_false_count, difficulty, meta] = params;
+      const [user_id, document_id, study_session_id, source_ingestion_id, total_questions, mcq_count, true_false_count, difficulty, meta] = params;
       const row = {
         id: makeUuid("aaaaaaaa-aaaa-4aaa-8aaa", ++seq),
         user_id,
         document_id,
         study_session_id,
+        source_ingestion_id,
         total_questions,
         mcq_count,
         true_false_count,
@@ -163,13 +164,14 @@ function createSharedIsolationDb() {
     }
 
     if (q.startsWith("INSERT INTO public.flashcard_decks")) {
-      const [user_id, document_id, study_session_id, title] = params;
+      const [user_id, document_id, study_session_id, source_ingestion_id, title] = params;
       const now = iso();
       const row = {
         id: makeUuid("bbbbbbbb-bbbb-4bbb-8bbb", ++seq),
         user_id,
         document_id,
         study_session_id,
+        source_ingestion_id,
         title,
         created_at: now,
         updated_at: now,

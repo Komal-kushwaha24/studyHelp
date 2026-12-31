@@ -371,6 +371,9 @@ function FlashcardsHub({ lockedCourseId }) {
                         <Badge variant="outline">
                           {deck.cardCount} card{deck.cardCount === 1 ? '' : 's'}
                         </Badge>
+                        {deck.isStale && (
+                          <Badge variant="warning">Source updated</Badge>
+                        )}
                       </div>
                       <span className="tiny muted truncate">
                         {deck.documentTitle || 'PDF'} · {formatFlashcardDate(deck.createdAt)}

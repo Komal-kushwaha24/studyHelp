@@ -503,8 +503,15 @@ function QuizzesHub({ lockedCourseId }) {
                       >
                         <div className="between gap-2 items-start">
                           <div className="min-w-0">
-                            <div className="small font-bold truncate">
-                              {item.documentTitle || historyState.document?.title || 'Document Quiz'}
+                            <div className="row gap-2 flex-wrap">
+                              <div className="small font-bold truncate">
+                                {item.documentTitle || historyState.document?.title || 'Document Quiz'}
+                              </div>
+                              {item.isStale && (
+                                <Badge variant="warning" className="shrink-0">
+                                  Source updated
+                                </Badge>
+                              )}
                             </div>
                             <div className="tiny muted mt-0.5">
                               {item.totalQuestions} Qs · {formatDifficultyLabel(item.difficulty)} ·{' '}

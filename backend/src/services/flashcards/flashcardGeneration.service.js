@@ -474,6 +474,7 @@ export function createFlashcardGenerationService({
         title: doc.title,
         pageCount: doc.page_count ?? null,
       },
+      sourceIngestionId: doc.active_ingestion_id,
       ...generated,
       contextSelection: selection.summary,
     };
