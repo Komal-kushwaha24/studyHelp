@@ -43,7 +43,7 @@ function formatPageRange(start, end) {
  * Interactive single-question quiz attempt view centered in a distraction-free
  * reading column. Preserves answers across navigation and confirms before submit.
  */
-function QuizAttemptView({ quizId }) {
+function QuizAttemptView({ quizId, sessionId = '' }) {
   const { authFetch } = useAuth()
   const navigate = useNavigate()
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -58,6 +58,11 @@ function QuizAttemptView({ quizId }) {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const submitLockRef = useRef(false)
+
+  const resolvedSessionId = loadState.quiz?.studySessionId || sessionId || ''
+  const backToQuizzesHref = resolvedSessionId
+    ? `/courses/${encodeURIComponent(resolvedSessionId)}/quizzes`
+    : '/quizzes'
 
   useEffect(() => {
     let active = true
@@ -104,7 +109,7 @@ function QuizAttemptView({ quizId }) {
             <button type="button" className="button small-button" onClick={retryLoad}>
               Retry
             </button>
-            <Link to="/quizzes" className="button secondary small-button">
+            <Link to={backToQuizzesHref} className="button secondary small-button">
               Back to Quizzes
             </Link>
           </>
@@ -123,7 +128,7 @@ function QuizAttemptView({ quizId }) {
         title="This quiz has no questions"
         description="Return to Quizzes to generate a fresh quiz from a processed PDF."
         action={
-          <Link to="/quizzes" className="button small-button">
+          <Link to={backToQuizzesHref} className="button small-button">
             Back to Quizzes
           </Link>
         }
@@ -167,10 +172,12 @@ function QuizAttemptView({ quizId }) {
       const result = await submitQuiz(authFetch, quiz.id, answers)
       const attemptId = result?.attempt?.id
       setConfirmOpen(false)
-      const query = attemptId
-        ? `?view=result&attemptId=${encodeURIComponent(attemptId)}`
-        : '?view=result'
-      navigate(`/quizzes/${encodeURIComponent(quiz.id)}${query}`, { replace: true })
+      const params = new URLSearchParams({ view: 'result' })
+      if (attemptId) params.set('attemptId', attemptId)
+      if (resolvedSessionId) params.set('session', resolvedSessionId)
+      navigate(`/quizzes/${encodeURIComponent(quiz.id)}?${params.toString()}`, {
+        replace: true,
+      })
     } catch (err) {
       setSubmitError(formatQuizApiError(err, 'Unable to submit quiz answers right now.'))
     } finally {
@@ -184,7 +191,7 @@ function QuizAttemptView({ quizId }) {
       {/* Compact top navigation bar */}
       <div className="between flex-wrap gap-3">
         <div className="row gap-3 min-w-0">
-          <Link to="/quizzes" className="icon-button shrink-0" aria-label="Back to Quizzes">
+          <Link to={backToQuizzesHref} className="icon-button shrink-0" aria-label="Back to Quizzes">
             <ArrowLeft size={16} />
           </Link>
           <h1 className="section-title truncate">{quiz.documentTitle || 'Document Quiz'}</h1>
@@ -417,7 +424,7 @@ function QuizAttemptView({ quizId }) {
  * Clean backend-scored Quiz Results & Review page powered strictly by
  * `GET /api/quizzes/:quizId/result`. Uses backend score/counts/percentage only.
  */
-function QuizResultView({ quizId, attemptId }) {
+function QuizResultView({ quizId, attemptId, sessionId = '' }) {
   const { authFetch } = useAuth()
   const navigate = useNavigate()
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -426,6 +433,14 @@ function QuizResultView({ quizId, attemptId }) {
     result: null,
     error: '',
   })
+
+  const resolvedSessionId = loadState.result?.quiz?.studySessionId || sessionId || ''
+  const backToQuizzesHref = resolvedSessionId
+    ? `/courses/${encodeURIComponent(resolvedSessionId)}/quizzes`
+    : '/quizzes'
+  const sessionQs = resolvedSessionId
+    ? `?session=${encodeURIComponent(resolvedSessionId)}`
+    : ''
 
   useEffect(() => {
     let active = true
@@ -468,10 +483,10 @@ function QuizResultView({ quizId, attemptId }) {
             <button type="button" className="button small-button" onClick={retryLoad}>
               Retry
             </button>
-            <Link to={`/quizzes/${encodeURIComponent(quizId)}`} className="button secondary small-button">
+            <Link to={`/quizzes/${encodeURIComponent(quizId)}${sessionQs}`} className="button secondary small-button">
               Take Quiz
             </Link>
-            <Link to="/quizzes" className="button secondary small-button">
+            <Link to={backToQuizzesHref} className="button secondary small-button">
               Back to Quizzes
             </Link>
           </>
@@ -489,7 +504,7 @@ function QuizResultView({ quizId, attemptId }) {
         title="No completed attempt found"
         description="Complete this quiz first to view your score and question explanations."
         action={
-          <Link to={`/quizzes/${encodeURIComponent(quizId)}`} className="button small-button">
+          <Link to={`/quizzes/${encodeURIComponent(quizId)}${sessionQs}`} className="button small-button">
             Start Quiz Attempt
           </Link>
         }
@@ -522,11 +537,11 @@ function QuizResultView({ quizId, attemptId }) {
             <button
               type="button"
               className="button small-button"
-              onClick={() => navigate(`/quizzes/${encodeURIComponent(quiz.id)}`)}
+              onClick={() => navigate(`/quizzes/${encodeURIComponent(quiz.id)}${sessionQs}`)}
             >
               <RotateCcw size={14} /> Retake Quiz
             </button>
-            <Link to="/quizzes" className="button secondary small-button">
+            <Link to={backToQuizzesHref} className="button secondary small-button">
               All Quizzes
             </Link>
           </div>
@@ -571,7 +586,7 @@ function QuizResultView({ quizId, attemptId }) {
                 className={`type-chip ${isActive ? 'active' : ''}`}
                 onClick={() =>
                   navigate(
-                    `/quizzes/${encodeURIComponent(quiz.id)}?view=result&attemptId=${encodeURIComponent(item.id)}`,
+                    `/quizzes/${encodeURIComponent(quiz.id)}?view=result&attemptId=${encodeURIComponent(item.id)}${resolvedSessionId ? `&session=${encodeURIComponent(resolvedSessionId)}` : ''}`,
                   )
                 }
               >
@@ -669,6 +684,7 @@ export function QuizRunner({ quizId }) {
   const [searchParams] = useSearchParams()
   const viewMode = searchParams.get('view') === 'result' ? 'result' : 'attempt'
   const attemptId = searchParams.get('attemptId') || ''
+  const sessionId = searchParams.get('session') || ''
 
   if (!quizId) {
     return (
@@ -677,7 +693,7 @@ export function QuizRunner({ quizId }) {
         title="Quiz not specified"
         description="Select or generate a quiz from a processed PDF."
         action={
-          <Link to="/quizzes" className="button small-button">
+          <Link to={sessionId ? `/courses/${encodeURIComponent(sessionId)}/quizzes` : '/quizzes'} className="button small-button">
             Go to Quizzes
           </Link>
         }
@@ -686,8 +702,15 @@ export function QuizRunner({ quizId }) {
   }
 
   if (viewMode === 'result') {
-    return <QuizResultView key={`result:${quizId}:${attemptId}`} quizId={quizId} attemptId={attemptId} />
+    return (
+      <QuizResultView
+        key={`result:${quizId}:${attemptId}`}
+        quizId={quizId}
+        attemptId={attemptId}
+        sessionId={sessionId}
+      />
+    )
   }
 
-  return <QuizAttemptView key={`attempt:${quizId}`} quizId={quizId} />
+  return <QuizAttemptView key={`attempt:${quizId}`} quizId={quizId} sessionId={sessionId} />
 }

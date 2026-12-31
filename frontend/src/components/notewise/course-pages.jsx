@@ -50,7 +50,7 @@ export function CourseShell({ courseId, children }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { courseContents, focusedReading, setFocusedReading } = useAppState()
-  const { documents: libraryDocuments } = useDocuments()
+  const { documents: libraryDocuments, refreshDocuments } = useDocuments()
   const {
     studySessions,
     isLoading: sessionsLoading,
@@ -238,7 +238,10 @@ export function CourseShell({ courseId, children }) {
     setDeleting(true)
     setDeleteError('')
     try {
-      await deleteStudySession(course.id)
+      const result = await deleteStudySession(course.id)
+      if (result?.deletedOrphanDocumentCount > 0) {
+        await refreshDocuments?.()
+      }
       navigate('/dashboard', { replace: true })
     } catch (err) {
       setDeleteError(err?.message || 'Unable to delete study session.')
@@ -259,74 +262,73 @@ export function CourseShell({ courseId, children }) {
   return (
     <CourseWorkspaceProvider value={contextValue}>
       <div className="reveal">
-        <Link to="/dashboard" className="row small muted" style={{ marginBottom: 10 }}>
-          <ArrowLeft size={14} /> My Study Sessions
-        </Link>
-
-        <div className="course-ws-header">
-          <div style={{ minWidth: 0 }}>
-            <div className="row" style={{ gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
-              <h1 style={{ fontSize: 24 }}>{course.title}</h1>
-              <span className="pill">
-                {docs.length} item{docs.length === 1 ? '' : 's'}
-              </span>
-            </div>
-            {subtitle && (
-              <p className="small muted" style={{ marginTop: 4, maxWidth: 720 }}>
-                {subtitle}
-              </p>
-            )}
-          </div>
-
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            {!isFullWidthTab && (
-              <button
-                type="button"
-                className="focused-toggle"
-                aria-pressed={focusedReading}
-                onClick={() => setFocusedReading((prev) => !prev)}
-              >
-                {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
-                <span>{focusedReading ? 'Show MissT Tutor' : 'Hide MissT Tutor'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="button secondary small-button"
-              onClick={openEditModal}
-              aria-label="Edit study session"
-            >
-              <Pencil size={14} /> Edit
-            </button>
-            <button
-              type="button"
-              className="button secondary small-button"
-              onClick={() => {
-                setDeleteError('')
-                setDeleteOpen(true)
-              }}
-              aria-label="Delete study session"
-            >
-              <Trash2 size={14} />
-            </button>
-            <button
-              type="button"
-              className="button secondary small-button"
-              onClick={() => setImportOpen(true)}
-            >
-              <Plus size={14} /> Add Material
-            </button>
-          </div>
-        </div>
-
-        <CourseTabs id={course.id} active={activeTab} />
-
         {isFullWidthTab ? (
-          <div className="stack" style={{ gap: 16, minWidth: 0, marginTop: 14 }}>
+          <div className="stack" style={{ gap: 16, minWidth: 0 }}>
             {children}
           </div>
         ) : (
-          <div className={`course-split ${focusedReading ? 'course-split--focused' : ''}`}>
+          <>
+            <Link to="/dashboard" className="row small muted" style={{ marginBottom: 10 }}>
+              <ArrowLeft size={14} /> My Study Sessions
+            </Link>
+
+            <div className="course-ws-header">
+              <div style={{ minWidth: 0 }}>
+                <div className="row" style={{ gap: 12, flexWrap: 'wrap', minWidth: 0 }}>
+                  <h1 style={{ fontSize: 24 }}>{course.title}</h1>
+                  <span className="pill">
+                    {docs.length} item{docs.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                {subtitle && (
+                  <p className="small muted" style={{ marginTop: 4, maxWidth: 720 }}>
+                    {subtitle}
+                  </p>
+                )}
+              </div>
+
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="focused-toggle"
+                  aria-pressed={focusedReading}
+                  onClick={() => setFocusedReading((prev) => !prev)}
+                >
+                  {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
+                  <span>{focusedReading ? 'Show MissT Tutor' : 'Hide MissT Tutor'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="button secondary small-button"
+                  onClick={openEditModal}
+                  aria-label="Edit study session"
+                >
+                  <Pencil size={14} /> Edit
+                </button>
+                <button
+                  type="button"
+                  className="button secondary small-button"
+                  onClick={() => {
+                    setDeleteError('')
+                    setDeleteOpen(true)
+                  }}
+                  aria-label="Delete study session"
+                >
+                  <Trash2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="button secondary small-button"
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Plus size={14} /> Add Material
+                </button>
+              </div>
+            </div>
+
+            <CourseTabs id={course.id} active={activeTab} />
+
+            <div className={`course-split ${focusedReading ? 'course-split--focused' : ''}`}>
             <div className="course-split-main stack" style={{ gap: 14, minWidth: 0 }}>
               <div className="source-pills" aria-label="Select study session materials">
                 <button
@@ -396,6 +398,7 @@ export function CourseShell({ courseId, children }) {
               </button>
             )}
           </div>
+          </>
         )}
       </div>
 
@@ -464,8 +467,9 @@ export function CourseShell({ courseId, children }) {
         >
           <div className="stack" style={{ gap: 14 }}>
             <p className="small muted">
-              Delete <strong>{course.title}</strong>? Your uploaded PDFs will stay safe inside your
-              Documents library.
+              Delete <strong>{course.title}</strong>? All session-specific quizzes, flashcard decks,
+              and unshared PDFs used only in this session will be permanently deleted. PDFs shared
+              with another study session will be preserved.
             </p>
             {deleteError && (
               <div className="inline-alert inline-alert--error" role="alert">

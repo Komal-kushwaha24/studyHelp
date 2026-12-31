@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowLeft,
@@ -44,6 +44,7 @@ function formatPageRange(start, end) {
  */
 export function FlashcardStudy({ deckId }) {
   const { authFetch } = useAuth()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const [reloadNonce, setReloadNonce] = useState(0)
   const [loadState, setLoadState] = useState({
@@ -52,6 +53,11 @@ export function FlashcardStudy({ deckId }) {
     cards: [],
     error: '',
   })
+  const resolvedSessionId =
+    loadState.deck?.studySessionId || searchParams.get('session') || ''
+  const backToLibraryHref = resolvedSessionId
+    ? `/courses/${encodeURIComponent(resolvedSessionId)}/flashcards`
+    : '/flashcards'
   const [currentIndex, setCurrentIndex] = useState(0)
   const [flipped, setFlipped] = useState(false)
   const [completed, setCompleted] = useState(false)
@@ -130,7 +136,7 @@ export function FlashcardStudy({ deckId }) {
             <button type="button" className="button small-button" onClick={retryLoad}>
               Retry
             </button>
-            <Link to="/flashcards" className="button secondary small-button">
+            <Link to={backToLibraryHref} className="button secondary small-button">
               Back to Flashcards
             </Link>
           </>
@@ -272,7 +278,7 @@ export function FlashcardStudy({ deckId }) {
     try {
       await deleteFlashcardDeck(authFetch, deck.id)
       setDeleteDeckOpen(false)
-      navigate('/flashcards', { replace: true })
+      navigate(backToLibraryHref, { replace: true })
     } catch (err) {
       setDeleteDeckError(formatFlashcardApiError(err, 'Unable to delete deck.'))
     } finally {
@@ -289,7 +295,7 @@ export function FlashcardStudy({ deckId }) {
       {/* Compact top navigation bar */}
       <div className="between flex-wrap gap-3">
         <div className="row gap-3 min-w-0">
-          <Link to="/flashcards" className="icon-button shrink-0" aria-label="Back to Flashcards">
+          <Link to={backToLibraryHref} className="icon-button shrink-0" aria-label="Back to Flashcards">
             <ArrowLeft size={16} />
           </Link>
           <div className="min-w-0">
@@ -333,7 +339,7 @@ export function FlashcardStudy({ deckId }) {
           title="No cards in this deck"
           action={
             <div className="row gap-2 flex-wrap justify-center">
-              <Link to="/flashcards" className="button small-button">
+              <Link to={backToLibraryHref} className="button small-button">
                 Back to Library
               </Link>
               <button
@@ -372,7 +378,7 @@ export function FlashcardStudy({ deckId }) {
             <button type="button" className="button" onClick={handleStudyAgain}>
               <RotateCcw size={15} /> Study Again
             </button>
-            <Link to="/flashcards" className="button secondary">
+            <Link to={backToLibraryHref} className="button secondary">
               Back to Library
             </Link>
           </div>

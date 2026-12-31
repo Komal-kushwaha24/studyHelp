@@ -51,6 +51,22 @@ export async function listStudySessions(authFetch) {
 }
 
 /**
+ * Fetch exact PostgreSQL Dashboard counts in one round-trip.
+ *
+ * @param {Function} authFetch
+ * @returns {Promise<{ studySessionCount: number, documentCount: number, quizCount: number, flashcardDeckCount: number }>}
+ */
+export async function getDashboardStats(authFetch) {
+  const data = await authFetch(`${STUDY_SESSIONS_API_BASE}/stats`, { method: 'GET' })
+  return {
+    studySessionCount: Number(data?.stats?.studySessionCount ?? 0),
+    documentCount: Number(data?.stats?.documentCount ?? 0),
+    quizCount: Number(data?.stats?.quizCount ?? 0),
+    flashcardDeckCount: Number(data?.stats?.flashcardDeckCount ?? 0),
+  }
+}
+
+/**
  * Create a new PostgreSQL-backed study session with optional description and PDF IDs.
  *
  * @param {Function} authFetch

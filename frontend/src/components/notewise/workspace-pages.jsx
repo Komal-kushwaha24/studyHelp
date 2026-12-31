@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -10,9 +11,8 @@ import {
   Target,
 } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui'
-import { calculateLearningOverview } from '@/lib/analytics-engine'
-import { formatStudySessionDate } from '@/lib/study-sessions-api'
-import { useAppState } from './app-state'
+import { formatStudySessionDate, getDashboardStats } from '@/lib/study-sessions-api'
+import { useAuth } from './auth-context'
 import { useDocuments } from './documents-context'
 import { useStudySessions } from './study-sessions-context'
 import { PageHeader } from './shared'
@@ -81,8 +81,7 @@ export function CourseCard({ course }) {
  * authenticated user sees their exact saved study sessions on any device or browser.
  */
 export function Dashboard() {
-  const state = useAppState()
-  const { flashcardDecks } = state
+  const { authFetch } = useAuth()
   const { documents: uploadedDocuments } = useDocuments()
   const {
     studySessions,
@@ -90,7 +89,33 @@ export function Dashboard() {
     error: sessionsError,
     refreshStudySessions,
   } = useStudySessions()
-  const overview = calculateLearningOverview(state)
+  const [liveStats, setLiveStats] = useState({
+    quizCount: 0,
+    flashcardDeckCount: 0,
+    loaded: false,
+  })
+
+  useEffect(() => {
+    let active = true
+
+    getDashboardStats(authFetch)
+      .then((stats) => {
+        if (!active) return
+        setLiveStats({
+          quizCount: stats.quizCount,
+          flashcardDeckCount: stats.flashcardDeckCount,
+          loaded: true,
+        })
+      })
+      .catch(() => {
+        if (!active) return
+        setLiveStats((prev) => ({ ...prev, loaded: true }))
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authFetch])
 
   if (sessionsLoading && studySessions.length === 0) {
     return <LoadingState label="Loading your study sessions..." rows={4} />
@@ -156,26 +181,30 @@ export function Dashboard() {
               <strong>{uploadedDocuments.length}</strong>
               <span className="tiny muted">Saved in Documents</span>
             </div>
-            <div className="card stat-card">
+            <Link to="/quizzes" className="card stat-card">
               <div className="between">
                 <span className="muted small">Quizzes</span>
                 <span className="stat-icon">
                   <Target size={17} />
                 </span>
               </div>
-              <strong>{overview.totalQuizzesAttempted}</strong>
-              <span className="tiny muted">Backend pending</span>
-            </div>
-            <div className="card stat-card">
+              <strong>{liveStats.loaded ? liveStats.quizCount : '—'}</strong>
+              <span className="tiny muted">
+                {liveStats.loaded ? 'Generated quizzes' : 'Loading...'}
+              </span>
+            </Link>
+            <Link to="/flashcards" className="card stat-card">
               <div className="between">
                 <span className="muted small">Flashcard Decks</span>
                 <span className="stat-icon">
                   <Layers3 size={17} />
                 </span>
               </div>
-              <strong>{flashcardDecks.length}</strong>
-              <span className="tiny muted">Backend pending</span>
-            </div>
+              <strong>{liveStats.loaded ? liveStats.flashcardDeckCount : '—'}</strong>
+              <span className="tiny muted">
+                {liveStats.loaded ? 'Generated decks' : 'Loading...'}
+              </span>
+            </Link>
           </div>
 
           <div className="card panel stack" style={{ gap: 16 }}>

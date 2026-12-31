@@ -257,6 +257,7 @@ export function createQuizService({
       quiz: {
         id: record.quiz.id,
         documentId: record.quiz.documentId,
+        studySessionId: record.quiz.studySessionId ?? null,
         documentTitle: record.quiz.documentTitle,
         difficulty: record.quiz.difficulty,
         totalQuestions: record.quiz.totalQuestions,
@@ -303,6 +304,7 @@ export function createQuizService({
       quiz: {
         id: record.quiz.id,
         documentId: record.quiz.documentId,
+        studySessionId: record.quiz.studySessionId ?? null,
         documentTitle: record.quiz.documentTitle,
         difficulty: record.quiz.difficulty,
         totalQuestions: record.quiz.totalQuestions,

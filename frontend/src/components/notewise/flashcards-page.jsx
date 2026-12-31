@@ -130,7 +130,10 @@ function FlashcardsHub({ lockedCourseId }) {
       if (!createdDeckId) {
         throw new Error('Deck generation succeeded, but no deck ID was returned.')
       }
-      navigate(`/flashcards/${encodeURIComponent(createdDeckId)}`)
+      const sessionQuery = lockedCourseId
+        ? `?session=${encodeURIComponent(lockedCourseId)}`
+        : ''
+      navigate(`/flashcards/${encodeURIComponent(createdDeckId)}${sessionQuery}`)
     } catch (err) {
       setGenerateError(formatFlashcardApiError(err, 'Failed to generate flashcards.'))
     } finally {
@@ -376,7 +379,7 @@ function FlashcardsHub({ lockedCourseId }) {
 
                     <div className="row gap-2 shrink-0">
                       <Link
-                        to={`/flashcards/${encodeURIComponent(deck.id)}`}
+                        to={`/flashcards/${encodeURIComponent(deck.id)}${lockedCourseId ? `?session=${encodeURIComponent(lockedCourseId)}` : ''}`}
                         className="button small-button"
                       >
                         <Play size={12} /> Study

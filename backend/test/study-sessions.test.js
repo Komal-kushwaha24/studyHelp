@@ -7,6 +7,7 @@ import {
   createCreateStudySessionController,
   createDeleteStudySessionController,
   createDetachDocumentFromStudySessionController,
+  createGetDashboardStatsController,
   createGetStudySessionController,
   createListStudySessionsController,
   createUpdateStudySessionController,
@@ -47,6 +48,8 @@ function createInMemorySessionDb(initialDocs = []) {
     documents: [...initialDocs],
     sessions: [],
     links: [],
+    quizzes: [],
+    flashcardDecks: [],
   };
 
   function hydrateSession(session) {
@@ -178,12 +181,53 @@ function createInMemorySessionDb(initialDocs = []) {
         return [{ id: target.id }];
       }
 
+      if (
+        sql.includes("SELECT document_id") &&
+        sql.includes("FROM study_session_documents") &&
+        sql.includes("WHERE study_session_id = $1")
+      ) {
+        const [sessionId] = params;
+        return working.links
+          .filter((l) => l.study_session_id === sessionId)
+          .map((l) => ({ document_id: l.document_id }));
+      }
+
+      if (
+        sql.includes("FROM documents AS d") &&
+        sql.includes("NOT EXISTS")
+      ) {
+        const [userId, docIds] = params;
+        return working.documents
+          .filter(
+            (d) =>
+              d.user_id === userId &&
+              docIds.includes(d.id) &&
+              !working.links.some((l) => l.document_id === d.id),
+          )
+          .map((d) => ({ id: d.id, storage_path: d.storage_path }));
+      }
+
+      if (sql.includes("DELETE FROM documents") && sql.includes("ANY($2::uuid[])")) {
+        const [userId, docIds] = params;
+        working.documents = working.documents.filter(
+          (d) => !(d.user_id === userId && docIds.includes(d.id)),
+        );
+        return [];
+      }
+
       if (sql.includes("DELETE FROM study_sessions")) {
         const [sessionId, userId] = params;
         const idx = working.sessions.findIndex((s) => s.id === sessionId && s.user_id === userId);
         if (idx === -1) return [];
         working.sessions.splice(idx, 1);
         working.links = working.links.filter((l) => l.study_session_id !== sessionId);
+        // Simulate PostgreSQL ON DELETE CASCADE for session-linked quizzes and flashcard decks.
+        working.quizzes = working.quizzes.filter(
+          (q) => !(q.user_id === userId && q.study_session_id === sessionId),
+        );
+        working.flashcardDecks = working.flashcardDecks.filter(
+          (f) => !(f.user_id === userId && f.study_session_id === sessionId),
+        );
         return [{ id: sessionId }];
       }
 
@@ -218,11 +262,23 @@ function createInMemorySessionDb(initialDocs = []) {
   };
 }
 
-async function withStudySessionApp(db, fn) {
+async function withStudySessionApp(db, fn, { storageRemove } = {}) {
   const app = express();
   app.use(express.json());
   const authenticate = createAuthenticateMiddleware({
     verifyToken: (token) => verifyAccessToken(token, { secret: JWT_SECRET }),
+  });
+  const removedPaths = [];
+  const defaultStorageRemove = async (paths) => {
+    removedPaths.push(...paths);
+    return { error: null };
+  };
+  const getStorageClient = () => ({
+    storage: {
+      from: () => ({
+        remove: storageRemove || defaultStorageRemove,
+      }),
+    },
   });
 
   app.use("/api/study-sessions", authenticate);
@@ -252,7 +308,10 @@ async function withStudySessionApp(db, fn) {
   app.delete(
     "/api/study-sessions/:id",
     validateRequest(studySessionIdParamSchema, "params"),
-    createDeleteStudySessionController({ executeQuery: db.executeQuery }),
+    createDeleteStudySessionController({
+      runInTransaction: db.runInTransaction,
+      getStorageClient,
+    }),
   );
   app.post(
     "/api/study-sessions/:id/documents",
@@ -274,7 +333,7 @@ async function withStudySessionApp(db, fn) {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    await fn(baseUrl);
+    await fn(baseUrl, { removedPaths });
   } finally {
     await new Promise((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
@@ -288,6 +347,7 @@ function makeDoc(id, userId, title) {
     user_id: userId,
     title,
     original_filename: `${title}.pdf`,
+    storage_path: `${userId}/${id}/${title}.pdf`,
     file_size: 2048,
     mime_type: "application/pdf",
     status: "uploaded",
@@ -451,14 +511,18 @@ test("PATCH, attach/detach, and DELETE /api/study-sessions update and clean up c
     assert.equal(detachBody.studySession.document_count, 1);
     assert.equal(db.state.documents.length, 2);
 
-    // Deleting study session deletes session only, not uploaded PDFs.
+    // Deleting study session deletes session and its exclusive orphan PDF (DOC_A_2),
+    // while keeping DOC_A_1 (already detached earlier).
     const deleteRes = await fetch(`${baseUrl}/api/study-sessions/${sessionId}`, {
       method: "DELETE",
       headers: { Authorization: makeAuthHeader(USER_A) },
     });
+    const deleteBody = await deleteRes.json();
     assert.equal(deleteRes.status, 200);
+    assert.equal(deleteBody.deletedOrphanDocumentCount, 1);
+    assert.equal(deleteBody.preservedSharedDocumentCount, 0);
     assert.equal(db.state.sessions.length, 0);
-    assert.equal(db.state.documents.length, 2);
+    assert.deepEqual(db.state.documents.map((d) => d.id), [DOC_A_1]);
   });
 });
 
@@ -543,4 +607,253 @@ test("multi-user isolation blocks User B from accessing or linking User A's stud
     );
     assert.equal(db.state.sessions[0].title, "User A Session");
   });
+});
+
+test("GET /api/study-sessions/stats returns exact single-query counts for authenticated user", async () => {
+  const captured = [];
+  const handler = createGetDashboardStatsController({
+    executeQuery: async (sql, params) => {
+      captured.push({ sql, params });
+      return [
+        {
+          study_session_count: 2,
+          document_count: 5,
+          quiz_count: 3,
+          flashcard_deck_count: 4,
+        },
+      ];
+    },
+  });
+
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  });
+
+  const unauthRes = makeRes();
+  await handler({ user: null }, unauthRes, (err) => {
+    throw err;
+  });
+  assert.equal(unauthRes.statusCode, 401);
+
+  const authRes = makeRes();
+  await handler({ user: { id: USER_A } }, authRes, (err) => {
+    throw err;
+  });
+  assert.equal(authRes.statusCode, 200);
+  assert.deepEqual(authRes.body, {
+    success: true,
+    stats: {
+      studySessionCount: 2,
+      documentCount: 5,
+      quizCount: 3,
+      flashcardDeckCount: 4,
+    },
+  });
+  assert.equal(captured.length, 1);
+  assert.deepEqual(captured[0].params, [USER_A]);
+  assert.match(captured[0].sql, /COUNT\(\*\)::int FROM public\.quizzes WHERE user_id = \$1/);
+  assert.match(captured[0].sql, /COUNT\(\*\)::int FROM public\.flashcard_decks WHERE user_id = \$1/);
+});
+
+test("DELETE /api/study-sessions/:id removes exclusive orphan PDF and cascades quizzes/flashcards", async () => {
+  const doc = makeDoc(DOC_A_1, USER_A, "Exclusive");
+  const db = createInMemorySessionDb([doc]);
+
+  await withStudySessionApp(db, async (baseUrl, { removedPaths }) => {
+    const created = await (
+      await fetch(`${baseUrl}/api/study-sessions`, {
+        method: "POST",
+        headers: {
+          Authorization: makeAuthHeader(USER_A),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "Session Exclusive", documentIds: [DOC_A_1] }),
+      })
+    ).json();
+    const sessionId = created.studySession.id;
+
+    db.state.quizzes.push(
+      { id: "q-1", user_id: USER_A, study_session_id: sessionId },
+      { id: "q-legacy", user_id: USER_A, study_session_id: null },
+    );
+    db.state.flashcardDecks.push(
+      { id: "f-1", user_id: USER_A, study_session_id: sessionId },
+      { id: "f-legacy", user_id: USER_A, study_session_id: null },
+    );
+
+    const res = await fetch(`${baseUrl}/api/study-sessions/${sessionId}`, {
+      method: "DELETE",
+      headers: { Authorization: makeAuthHeader(USER_A) },
+    });
+    const body = await res.json();
+
+    assert.equal(res.status, 200);
+    assert.equal(body.deletedOrphanDocumentCount, 1);
+    assert.equal(body.preservedSharedDocumentCount, 0);
+    assert.deepEqual(removedPaths, [doc.storage_path]);
+    assert.equal(db.state.sessions.length, 0);
+    assert.equal(db.state.documents.length, 0);
+    assert.deepEqual(db.state.quizzes.map((q) => q.id), ["q-legacy"]);
+    assert.deepEqual(db.state.flashcardDecks.map((f) => f.id), ["f-legacy"]);
+  });
+});
+
+test("DELETE /api/study-sessions/:id preserves shared PDF across two sessions", async () => {
+  const sharedDoc = makeDoc(DOC_A_1, USER_A, "Shared");
+  const db = createInMemorySessionDb([sharedDoc]);
+
+  await withStudySessionApp(db, async (baseUrl, { removedPaths }) => {
+    const s1 = (
+      await (
+        await fetch(`${baseUrl}/api/study-sessions`, {
+          method: "POST",
+          headers: {
+            Authorization: makeAuthHeader(USER_A),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ title: "Session 1", documentIds: [DOC_A_1] }),
+        })
+      ).json()
+    ).studySession;
+    const s2 = (
+      await (
+        await fetch(`${baseUrl}/api/study-sessions`, {
+          method: "POST",
+          headers: {
+            Authorization: makeAuthHeader(USER_A),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ title: "Session 2", documentIds: [DOC_A_1] }),
+        })
+      ).json()
+    ).studySession;
+
+    db.state.quizzes.push(
+      { id: "q-s1", user_id: USER_A, study_session_id: s1.id },
+      { id: "q-s2", user_id: USER_A, study_session_id: s2.id },
+    );
+
+    const res = await fetch(`${baseUrl}/api/study-sessions/${s1.id}`, {
+      method: "DELETE",
+      headers: { Authorization: makeAuthHeader(USER_A) },
+    });
+    const body = await res.json();
+
+    assert.equal(res.status, 200);
+    assert.equal(body.deletedOrphanDocumentCount, 0);
+    assert.equal(body.preservedSharedDocumentCount, 1);
+    assert.deepEqual(removedPaths, []);
+    assert.equal(db.state.documents.length, 1);
+    assert.deepEqual(db.state.quizzes.map((q) => q.id), ["q-s2"]);
+  });
+});
+
+test("DELETE /api/study-sessions/:id handles mixed shared and exclusive PDFs", async () => {
+  const sharedDoc = makeDoc(DOC_A_1, USER_A, "SharedMix");
+  const exclusiveDoc = makeDoc(DOC_A_2, USER_A, "ExclusiveMix");
+  const db = createInMemorySessionDb([sharedDoc, exclusiveDoc]);
+
+  await withStudySessionApp(db, async (baseUrl, { removedPaths }) => {
+    const s1 = (
+      await (
+        await fetch(`${baseUrl}/api/study-sessions`, {
+          method: "POST",
+          headers: {
+            Authorization: makeAuthHeader(USER_A),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            title: "Session Mixed",
+            documentIds: [DOC_A_1, DOC_A_2],
+          }),
+        })
+      ).json()
+    ).studySession;
+    await fetch(`${baseUrl}/api/study-sessions`, {
+      method: "POST",
+      headers: {
+        Authorization: makeAuthHeader(USER_A),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ title: "Session Other", documentIds: [DOC_A_1] }),
+    });
+
+    const res = await fetch(`${baseUrl}/api/study-sessions/${s1.id}`, {
+      method: "DELETE",
+      headers: { Authorization: makeAuthHeader(USER_A) },
+    });
+    const body = await res.json();
+
+    assert.equal(res.status, 200);
+    assert.equal(body.deletedOrphanDocumentCount, 1);
+    assert.equal(body.preservedSharedDocumentCount, 1);
+    assert.deepEqual(removedPaths, [exclusiveDoc.storage_path]);
+    assert.deepEqual(db.state.documents.map((d) => d.id), [DOC_A_1]);
+  });
+});
+
+test("DELETE /api/study-sessions/:id rolls back on Storage failure and succeeds on retry", async () => {
+  const doc = makeDoc(DOC_A_1, USER_A, "RetryDoc");
+  const db = createInMemorySessionDb([doc]);
+  let failStorage = true;
+  const removedPaths = [];
+
+  await withStudySessionApp(
+    db,
+    async (baseUrl) => {
+      const s1 = (
+        await (
+          await fetch(`${baseUrl}/api/study-sessions`, {
+            method: "POST",
+            headers: {
+              Authorization: makeAuthHeader(USER_A),
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ title: "Rollback Session", documentIds: [DOC_A_1] }),
+          })
+        ).json()
+      ).studySession;
+
+      const failedRes = await fetch(`${baseUrl}/api/study-sessions/${s1.id}`, {
+        method: "DELETE",
+        headers: { Authorization: makeAuthHeader(USER_A) },
+      });
+      assert.equal(failedRes.status, 500);
+      // Transaction rolled back: session, links, and document remain intact.
+      assert.equal(db.state.sessions.length, 1);
+      assert.equal(db.state.documents.length, 1);
+      assert.equal(removedPaths.length, 0);
+
+      // Retry after Storage recovers succeeds cleanly.
+      failStorage = false;
+      const retryRes = await fetch(`${baseUrl}/api/study-sessions/${s1.id}`, {
+        method: "DELETE",
+        headers: { Authorization: makeAuthHeader(USER_A) },
+      });
+      const retryBody = await retryRes.json();
+      assert.equal(retryRes.status, 200);
+      assert.equal(retryBody.deletedOrphanDocumentCount, 1);
+      assert.equal(db.state.sessions.length, 0);
+      assert.equal(db.state.documents.length, 0);
+      assert.deepEqual(removedPaths, [doc.storage_path]);
+    },
+    {
+      storageRemove: async (paths) => {
+        if (failStorage) {
+          return { error: { message: "Storage service unavailable" } };
+        }
+        removedPaths.push(...paths);
+        return { error: null };
+      },
+    },
+  );
 });

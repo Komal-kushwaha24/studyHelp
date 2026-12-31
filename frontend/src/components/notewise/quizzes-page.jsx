@@ -181,7 +181,10 @@ function QuizzesHub({ lockedCourseId }) {
       if (!createdQuizId) {
         throw new Error('Quiz generation succeeded, but no quiz ID was returned.')
       }
-      navigate(`/quizzes/${encodeURIComponent(createdQuizId)}`)
+      const sessionQuery = lockedCourseId
+        ? `?session=${encodeURIComponent(lockedCourseId)}`
+        : ''
+      navigate(`/quizzes/${encodeURIComponent(createdQuizId)}${sessionQuery}`)
     } catch (err) {
       setGenerateError(formatQuizApiError(err, 'Failed to generate quiz. Please try again.'))
     } finally {
@@ -534,14 +537,14 @@ function QuizzesHub({ lockedCourseId }) {
                           <div className="row gap-2">
                             {hasAttempts && (
                               <Link
-                                to={`/quizzes/${encodeURIComponent(item.quizId)}?view=result`}
+                                to={`/quizzes/${encodeURIComponent(item.quizId)}?view=result${lockedCourseId ? `&session=${encodeURIComponent(lockedCourseId)}` : ''}`}
                                 className="button secondary small-button"
                               >
                                 Result
                               </Link>
                             )}
                             <Link
-                              to={`/quizzes/${encodeURIComponent(item.quizId)}`}
+                              to={`/quizzes/${encodeURIComponent(item.quizId)}${lockedCourseId ? `?session=${encodeURIComponent(lockedCourseId)}` : ''}`}
                               className="button small-button"
                             >
                               {hasAttempts ? (
