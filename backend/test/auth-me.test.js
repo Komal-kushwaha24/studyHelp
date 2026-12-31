@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createGetMeController } from "../src/controllers/auth.controller.js";
+import {
+  createGetMeController,
+  createUpdateMeController,
+} from "../src/controllers/auth.controller.js";
 import { createAuthenticateMiddleware } from "../src/middleware/authenticate.js";
 import { errorHandler } from "../src/middleware/errorHandler.js";
 import { signAccessToken, verifyAccessToken } from "../src/utils/tokens.js";
+import { updateProfileSchema } from "../src/validation/updateProfile.schema.js";
 
 function createResponse() {
   return {
@@ -238,4 +242,79 @@ test("GET /api/auth/me forwards unexpected database errors to centralized handle
     success: false,
     message: "An unexpected error occurred.",
   });
+});
+
+test("updateProfileSchema trims name and rejects blank or unexpected fields", () => {
+  const valid = updateProfileSchema.safeParse({ name: "  Komal Kushwaha  " });
+  assert.equal(valid.success, true);
+  assert.equal(valid.data.name, "Komal Kushwaha");
+
+  assert.equal(updateProfileSchema.safeParse({ name: "   " }).success, false);
+  assert.equal(
+    updateProfileSchema.safeParse({ name: "Komal", email: "evil@example.com" }).success,
+    false,
+  );
+  assert.equal(
+    updateProfileSchema.safeParse({ name: "x".repeat(101) }).success,
+    false,
+  );
+});
+
+test("PATCH /api/auth/me updates authenticated user's display name in PostgreSQL", async () => {
+  const captured = [];
+  const updateMe = createUpdateMeController({
+    executeQuery: async (sql, params) => {
+      captured.push({ sql, params });
+      return [
+        {
+          id: "user-uuid-1",
+          name: params[0],
+          email: "komal@example.com",
+          created_at: "2026-12-14T10:00:00.000Z",
+        },
+      ];
+    },
+  });
+
+  const res = createResponse();
+  await updateMe(
+    { user: { id: "user-uuid-1" }, body: { name: "Komal K" } },
+    res,
+    (err) => {
+      throw err;
+    },
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(captured[0].params, ["Komal K", "user-uuid-1"]);
+  assert.deepEqual(res.body, {
+    success: true,
+    user: {
+      id: "user-uuid-1",
+      name: "Komal K",
+      email: "komal@example.com",
+      created_at: "2026-12-14T10:00:00.000Z",
+    },
+  });
+
+  // Unauthenticated request returns 401.
+  const unauthRes = createResponse();
+  await updateMe({ user: null, body: { name: "X" } }, unauthRes, (err) => {
+    throw err;
+  });
+  assert.equal(unauthRes.statusCode, 401);
+
+  // Deleted/missing user returns 404.
+  const missingHandler = createUpdateMeController({
+    executeQuery: async () => [],
+  });
+  const missingRes = createResponse();
+  await missingHandler(
+    { user: { id: "missing" }, body: { name: "X" } },
+    missingRes,
+    (err) => {
+      throw err;
+    },
+  );
+  assert.equal(missingRes.statusCode, 404);
 });

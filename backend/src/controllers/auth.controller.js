@@ -506,6 +506,56 @@ export function createGetMeController({ executeQuery = query } = {}) {
 
 export const getMe = createGetMeController();
 
+/**
+ * Create the Express handler for PATCH /api/auth/me.
+ * Updates only the authenticated user's display name in PostgreSQL and returns
+ * safe public user columns.
+ */
+export function createUpdateMeController({ executeQuery = query } = {}) {
+  return async function updateMe(req, res, next) {
+    try {
+      const userId = req.user?.id;
+      if (typeof userId !== "string" || userId.trim() === "") {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      const { name } = req.body;
+      const users = await executeQuery(
+        `UPDATE users
+         SET name = $1
+         WHERE id = $2
+         RETURNING id, name, email, created_at`,
+        [name, userId],
+      );
+
+      const user = users[0];
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "User not found.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          created_at: user.created_at,
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export const updateMe = createUpdateMeController();
+
 const FORGOT_PASSWORD_GENERIC_MESSAGE =
   "If an account with that email exists, a password reset link has been sent.";
 

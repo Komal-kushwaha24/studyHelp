@@ -12,11 +12,13 @@ import { Modal, PageHeader } from './shared'
 export function SettingsPage() {
   const navigate = useNavigate()
   const { profile, updateProfile } = useAppState()
-  const { user, status, logout, deleteAccount } = useAuth()
+  const { user, status, logout, deleteAccount, updateProfileName } = useAuth()
   const isAuthenticated = status === 'authenticated'
   const [name, setName] = useState(user?.name || profile.name || '')
   const [email, setEmail] = useState(user?.email || profile.email || '')
   const [saved, setSaved] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [saving, setSaving] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
   const [showDeletePassword, setShowDeletePassword] = useState(false)
@@ -69,15 +71,52 @@ export function SettingsPage() {
         <form
           className="stack"
           style={{ gap: 12 }}
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
-            updateProfile({ name, email })
-            setSaved('Profile saved locally.')
+            if (saving) return
+            const trimmedName = name.trim()
+            if (!trimmedName) {
+              setSaved('')
+              setSaveError('Display name cannot be empty.')
+              return
+            }
+
+            setSaved('')
+            setSaveError('')
+            setSaving(true)
+            try {
+              if (isAuthenticated) {
+                const updatedUser = await updateProfileName({ name: trimmedName })
+                const persistedName = updatedUser?.name || trimmedName
+                setName(persistedName)
+                updateProfile({
+                  name: persistedName,
+                  email: updatedUser?.email || user?.email || email,
+                })
+                setSaved('Profile updated.')
+              } else {
+                updateProfile({ name: trimmedName, email })
+                setSaved('Profile saved locally.')
+              }
+            } catch (err) {
+              setSaveError(err?.message || 'Unable to update profile. Please try again.')
+            } finally {
+              setSaving(false)
+            }
           }}
         >
           <label className="label">
             Display name
-            <input className="field" value={name} onChange={(e) => setName(e.target.value)} />
+            <input
+              className="field"
+              value={name}
+              maxLength={100}
+              onChange={(e) => {
+                setName(e.target.value)
+                if (saved) setSaved('')
+                if (saveError) setSaveError('')
+              }}
+            />
           </label>
           <label className="label">
             Email
@@ -89,14 +128,20 @@ export function SettingsPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
           </label>
+          {saveError && (
+            <div className="inline-alert inline-alert--error" role="alert">
+              <AlertCircle size={15} />
+              <span>{saveError}</span>
+            </div>
+          )}
           {saved && (
             <span className="pill green" role="status">
               {saved}
             </span>
           )}
           <div>
-            <button type="submit" className="button small-button">
-              Save changes
+            <button type="submit" className="button small-button" disabled={saving}>
+              {saving ? 'Saving...' : 'Save changes'}
             </button>
           </div>
         </form>
@@ -128,11 +173,11 @@ export function SettingsPage() {
             style={{
               flexWrap: 'wrap',
               gap: 12,
-              borderColor: 'rgba(220, 38, 38, 0.25)',
+              borderColor: 'color-mix(in srgb, var(--red) 35%, transparent)',
             }}
           >
             <div className="stack" style={{ gap: 4, maxWidth: 440 }}>
-              <strong className="small" style={{ color: '#b91c1c' }}>
+              <strong className="small" style={{ color: 'var(--red)' }}>
                 Delete Account
               </strong>
               <p className="tiny muted">
@@ -143,8 +188,8 @@ export function SettingsPage() {
               type="button"
               className="button secondary small-button"
               style={{
-                color: '#b91c1c',
-                borderColor: 'rgba(220, 38, 38, 0.35)',
+                color: 'var(--red)',
+                borderColor: 'color-mix(in srgb, var(--red) 40%, transparent)',
               }}
               onClick={openDeleteModal}
             >

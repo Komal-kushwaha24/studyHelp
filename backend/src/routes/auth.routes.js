@@ -9,6 +9,7 @@ import {
   refresh,
   register,
   resetPassword,
+  updateMe,
 } from "../controllers/auth.controller.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
@@ -20,6 +21,7 @@ import {
   resetPasswordSchema,
 } from "../validation/passwordReset.schema.js";
 import { registrationSchema } from "../validation/registration.schema.js";
+import { updateProfileSchema } from "../validation/updateProfile.schema.js";
 
 const router = Router();
 
@@ -93,6 +95,14 @@ router.post("/logout", logout);
 
 // Protected endpoint returning the currently authenticated user's public profile.
 router.get("/me", authenticate, getMe);
+
+// Update the authenticated user's display name in PostgreSQL.
+router.patch(
+  "/me",
+  authenticate,
+  validateRequest(updateProfileSchema),
+  updateMe,
+);
 
 // Permanently delete the authenticated user's account, Storage PDFs, and data.
 router.delete(

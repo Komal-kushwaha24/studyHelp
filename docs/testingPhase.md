@@ -107,6 +107,11 @@ Reused existing `createRateLimiter` middleware in [auth.routes.js](../backend/sr
    - Added configurable `app.set("trust proxy", trustProxyHops)` (`TRUST_PROXY_HOPS`, default `1`) in [server.js](../backend/src/server.js) so rate limiters identify real client IPs behind Vercel/Render reverse proxies.
    - Updated [vite.config.js](../frontend/vite.config.js) dev proxy target from `http://localhost:3000` to `http://127.0.0.1:3000` to prevent Windows IPv6/IPv4 first-request proxy resets.
    - Added per-user `deleteAccountLimiter` (`10` / `15m`) on `DELETE /api/auth/account` in [auth.routes.js](../backend/src/routes/auth.routes.js) and `uploadRateLimiter` (`20` / `15m`) on `POST /api/documents` in [document.routes.js](../backend/src/routes/document.routes.js).
+5. **Persistent Profile Display Name (`PATCH /api/auth/me`) & Dark Theme Polish:**
+   - Added strict Zod schema [updateProfile.schema.js](../backend/src/validation/updateProfile.schema.js) (`name` trimmed, `1–100` chars, `.strict()`).
+   - Added `createUpdateMeController` / `updateMe` in [auth.controller.js](../backend/src/controllers/auth.controller.js) and mounted `PATCH /api/auth/me` in [auth.routes.js](../backend/src/routes/auth.routes.js).
+   - Wired `updateProfileName` in [auth-context.jsx](../frontend/src/components/notewise/auth-context.jsx) and [settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx) so name changes persist in PostgreSQL and update `user` context immediately across refresh/re-login.
+   - Refined `.dark` CSS tokens in [globals.css](../frontend/src/styles/globals.css) to restore the cohesive indigo brand accent (`#7c73ff`), balanced dark surfaces (`#0f1019` / `#181a28`), readable muted text (`#9ea3be`), and replaced hardcoded `#b91c1c` danger colors in [settings-page.jsx](../frontend/src/components/notewise/settings-page.jsx) with `var(--red)`.
 
 ---
 

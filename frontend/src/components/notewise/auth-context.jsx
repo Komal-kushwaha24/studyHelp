@@ -127,6 +127,21 @@ export function AuthProvider({ children }) {
     return data?.user ?? null
   }, [authFetch])
 
+  const updateProfileName = useCallback(
+    async ({ name }) => {
+      const data = await authFetch('/api/auth/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      if (data?.user) {
+        setUser(data.user)
+      }
+      return data?.user ?? null
+    },
+    [authFetch],
+  )
+
   const deleteAccount = useCallback(
     async ({ password }) => {
       const data = await authFetch('/api/auth/account', {
@@ -154,6 +169,7 @@ export function AuthProvider({ children }) {
       clearSession: clearAuthState,
       authFetch,
       refreshProfile,
+      updateProfileName,
     }),
     [
       accessToken,
@@ -165,6 +181,7 @@ export function AuthProvider({ children }) {
       refreshProfile,
       register,
       status,
+      updateProfileName,
       user,
     ],
   )
