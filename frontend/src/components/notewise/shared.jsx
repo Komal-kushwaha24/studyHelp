@@ -1,7 +1,6 @@
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Suspense, useEffect, useMemo, useState } from 'react'
 import {
-  ChartNoAxesCombined,
   CircleHelp,
   Compass,
   FileText,
@@ -193,7 +192,6 @@ export function Workspace({ children }) {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const {
-    documentSessions,
     setActiveDocumentId,
     quizzes,
     flashcardDecks,
@@ -292,7 +290,6 @@ export function Workspace({ children }) {
       label: 'Flashcards',
       icon: Layers3,
     },
-    { key: 'analytics', href: '/analytics', label: 'Progress', icon: ChartNoAxesCombined },
   ]
 
   useEffect(() => {
@@ -332,7 +329,6 @@ export function Workspace({ children }) {
       },
       { label: 'Quizzes', meta: 'MCQ & True/False', href: '/quizzes' },
       { label: 'Flashcards', meta: 'Recall decks', href: '/flashcards' },
-      { label: 'Progress', meta: 'Basic learning progress', href: '/analytics' },
       { label: 'Settings', meta: 'Profile & theme', href: '/settings' },
       { label: 'Help & Support', meta: 'About', href: '/about' },
     ]
@@ -454,9 +450,7 @@ export function Workspace({ children }) {
                   ? isQuizzesPath
                   : key === 'flashcards'
                     ? isFlashcardsPath
-                    : key === 'analytics'
-                      ? path === '/analytics' || path.startsWith('/analytics/')
-                      : path === href || (key === 'dashboard' && path === '/start')
+                    : path === href || (key === 'dashboard' && path === '/start')
 
           return (
             <SidebarNavItem
@@ -496,14 +490,6 @@ export function Workspace({ children }) {
                   : []
                 const primaryDoc = sessionDocs[0]
                 const sessionTitle = sessionItem.title || 'Untitled Session'
-                const sessionKey = primaryDoc ? primaryDoc.id : sessionItem.id
-                const docActivity = documentSessions?.[sessionKey]
-                const msgCount = Array.isArray(docActivity?.messages)
-                  ? docActivity.messages.length
-                  : 0
-                const hasNotes = docActivity?.notesStatus === 'generated'
-                const activityCount = msgCount + (hasNotes ? 1 : 0)
-
                 const isCurrentSession = activeCourseId === sessionItem.id
 
                 return (
@@ -542,7 +528,7 @@ export function Workspace({ children }) {
                       <FileText size={14} style={{ flexShrink: 0 }} />
                       <span className="truncate">{sessionTitle}</span>
                     </span>
-                    {isCurrentSession ? (
+                    {isCurrentSession && (
                       <span
                         aria-hidden="true"
                         style={{
@@ -553,16 +539,6 @@ export function Workspace({ children }) {
                           flexShrink: 0,
                         }}
                       />
-                    ) : (
-                      activityCount > 0 && (
-                        <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
-                          {hasNotes && msgCount > 0
-                            ? `Notes · ${msgCount}`
-                            : hasNotes
-                              ? 'Notes'
-                              : `${msgCount} chat`}
-                        </span>
-                      )
                     )}
                   </Link>
                 )

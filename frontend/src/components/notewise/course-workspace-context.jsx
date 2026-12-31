@@ -5,7 +5,7 @@ const CourseWorkspaceContext = createContext(null)
 /**
  * Shared selection context across all 5 course workspace tabs
  * (`Original Content`, `AI Notes`, `AI Summary`, `AI Flashcards`, `AI Quizzes`)
- * and the persistent right-side `MissT AI` document-grounded panel.
+ * and the persistent right-side `MissT Tutor` document-grounded panel.
  */
 export function CourseWorkspaceProvider({ value, children }) {
   return (

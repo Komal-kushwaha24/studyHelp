@@ -542,27 +542,27 @@ function Toolkit() {
               <span className="nw-feature-icon">
                 <TrendingUp size={19}/>
               </span>
-              <span className="nw-feature-index">04 / ANALYTICS &amp; WEAK TOPICS</span>
+              <span className="nw-feature-index">04 / DASHBOARD &amp; STUDY HUB</span>
               <h3>
-                Spot your gaps
+                Everything saved
                 <br />
-                early on.
+                in one hub.
               </h3>
               <p>
-                Review topic-wise progress across courses so weak concepts are clear before exam
-                week arrives.
+                Track active study sessions, uploaded PDFs, generated quizzes, and flashcard decks
+                from one clean dashboard.
               </p>
-              <Link to="/analytics">
-                Explore learning analytics <ArrowUpRight size={16}/>
+              <Link to="/dashboard">
+                Open your dashboard <ArrowUpRight size={16}/>
               </Link>
             </div>
             <div className="nw-analytics-art">
               <div>
-                <span>TOPIC READINESS</span>
+                <span>STUDY OVERVIEW</span>
                 <TrendingUp size={17}/>
               </div>
               <strong>
-                Gaps surfaced<span> ↗</span>
+                Sessions ready<span> ↗</span>
               </strong>
               <div className="nw-analytics-bars">
                 {[30, 48, 39, 65, 56, 83, 72, 100].map((n, i) => (<motion.i key={i} initial={{ scaleY: 0 }} whileInView={{ scaleY: 1 }} viewport={{ once: true }} transition={{ duration: 0.7, delay: i * 0.08 }} style={{ height: `${n}%` }}/>))}
@@ -684,8 +684,8 @@ function Closing() {
             when you <em>get it.</em>
           </h2>
           <p>
-            Explore the StudyHelp frontend UI—from uploaded notes and MissT Tutor to quizzes and learning
-            analytics.
+            Open StudyHelp to organize uploaded PDFs, chat with MissT Tutor, generate notes, and
+            practice with quizzes and flashcards.
           </p>
           <Link to="/dashboard" className="nw-button nw-button-light">
             Explore the demo <ArrowUpRight size={17}/>

@@ -188,7 +188,7 @@ export function AuthPage({ page }) {
           </h2>
           <p className="muted" style={{ maxWidth: 400 }}>
             A calm study workspace uniting your notes, MissT Tutor document assistant, practice quizzes,
-            flashcards, and learning analytics.
+            flashcards, and study sessions.
           </p>
         </div>
         <div className="small muted">

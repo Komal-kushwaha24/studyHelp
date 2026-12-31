@@ -3,10 +3,9 @@ import { FileText, Info, Sparkles } from 'lucide-react'
 import { EmptyState } from '@/components/ui'
 
 /**
- * Pure Frontend UI — AI Summary tab.
- * Clean summary viewing layout with honest empty state until backend generation connects.
- * NO fake summary content.
- * TODO(backend): Connect GET/POST /api/courses/:courseId/summaries.
+ * AI Summary tab.
+ * Clean summary viewing layout with an honest empty state until summary
+ * generation is connected. No fake summary content is rendered.
  */
 export function SummaryTab() {
   const [notice, setNotice] = useState('')
@@ -23,14 +22,14 @@ export function SummaryTab() {
       <EmptyState
         icon={<FileText size={24} />}
         title="No AI summary generated yet"
-        description="Single-document and combined study-session summaries appear here once backend summary generation is connected."
+        description="Document and session summaries will appear here once AI Summary is available. For chapter-wise explanations right now, open AI Notes."
         action={
           <button
             type="button"
             className="button small-button"
             onClick={() =>
               setNotice(
-                'Frontend UI only — connect POST /api/courses/:courseId/summaries to generate a summary.',
+                'AI Summary is not available yet. Use AI Notes to generate chapter-wise notes and summaries from this PDF.',
               )
             }
           >
