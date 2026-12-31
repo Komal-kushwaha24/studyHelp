@@ -18,16 +18,21 @@ export function createPostgresPool(connectionString) {
     throw new Error("DATABASE_URL is not configured.");
   }
 
-const poolConfig = {
-  connectionString: connectionString.trim(),
-  ssl: {
-    ca: readFileSync(
-      new URL("../../prod-ca-2021.crt", import.meta.url),
-      "utf8"
-    ),
-    rejectUnauthorized: true,
-  },
-};
+  const poolConfig = {
+    connectionString: connectionString.trim(),
+    ssl: {
+      ca: readFileSync(
+        new URL("../../prod-ca-2021.crt", import.meta.url),
+        "utf8"
+      ),
+      rejectUnauthorized: true,
+    },
+    max: 10,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+  };
   return new Pool(poolConfig);
 }
 

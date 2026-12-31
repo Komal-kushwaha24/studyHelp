@@ -91,11 +91,12 @@ export function StudySessionsProvider({ children }) {
   )
 
   const createStudySession = useCallback(
-    async ({ title, description = null, documentIds = [] }) => {
+    async ({ title, description = null, documentIds = [], clientRequestId = null }) => {
       const created = await createStudySessionRequest(authFetch, {
         title,
         description,
         documentIds,
+        clientRequestId,
       })
       if (created) {
         upsertLocalSession(created)

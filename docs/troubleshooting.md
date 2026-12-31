@@ -408,6 +408,37 @@ _(See also [AUTH-REG-001](#auth-reg-001-database-error-wrapper-masked-postgresql
 10. **Learning:**
     - PostgreSQL error `42703` immediately signals a code-vs-schema mismatch (`undefined_column`), distinct from `42P01` (`undefined_table`). Always apply new additive SQL migrations before testing backend queries that select newly added columns.
 
+#### DB-POOL-ECONNRESET: Intermittent `ECONNRESET` / `Database connection failed.` on Supabase PostgreSQL and partial session creation
+
+1. **Issue ID:** `DB-POOL-ECONNRESET`
+2. **Feature:** Backend Database Pool & Frontend Create Study Session Flow
+3. **Problem:** Requests to `GET /api/study-sessions`, `POST /api/documents`, and `POST /api/study-sessions` intermittently failed with `ECONNRESET` or `Database connection failed.`. When PDF upload succeeded before `POST /api/study-sessions` failed, the PDF appeared in **Documents** (usable for Notes/Quiz/Flashcards) with no Study Session created, and retrying re-uploaded the PDF.
+4. **Error Message:**
+   - `Unhandled request error: { method: 'POST', path: '/api/documents', code: 'ECONNRESET', message: 'Database query failed.' }`
+   - `Unhandled request error: { method: 'POST', path: '/api/study-sessions', code: undefined, message: 'Database connection failed.' }`
+5. **Location:**
+   - [backend/src/config/database.js](../backend/src/config/database.js) (`createPostgresPool`)
+   - [frontend/src/lib/study-sessions-api.js](../frontend/src/lib/study-sessions-api.js) (`createSessionWithPendingUploads`)
+   - [frontend/src/components/notewise/welcome-session-hub.jsx](../frontend/src/components/notewise/welcome-session-hub.jsx) (`CreateStudySessionFlow`)
+6. **Root Cause:**
+   - `poolConfig` in `database.js` lacked TCP `keepAlive`, `idleTimeoutMillis`, `connectionTimeoutMillis`, and `max`, allowing stale idle sockets to Supabase to be dropped silently by NAT/pooler and reused.
+   - `CreateStudySessionFlow` stored uploaded `documentId`s only in a local array inside `handleContinueToWorkspace`, so a failed `createStudySession` call discarded the saved IDs and forced duplicate uploads on retry.
+7. **Solution:**
+   - Hardened `createPostgresPool` in [backend/src/config/database.js](../backend/src/config/database.js) with `max: 10`, `idleTimeoutMillis: 20_000`, `connectionTimeoutMillis: 10_000`, `keepAlive: true`, and `keepAliveInitialDelayMillis: 10_000` while preserving SSL verification (`rejectUnauthorized: true`), error masking, graceful shutdown, and **no blind write retries**.
+   - Extracted `createSessionWithPendingUploads` in [frontend/src/lib/study-sessions-api.js](../frontend/src/lib/study-sessions-api.js) to track uploaded PDFs in `uploadedByKey`, reuse saved `documentId`s on retry (never re-uploading), deduplicate `documentIds`, and verify returned `study_session_documents` linkage before navigating.
+   - Updated [frontend/src/components/notewise/welcome-session-hub.jsx](../frontend/src/components/notewise/welcome-session-hub.jsx) with `submittingRef` double-click guard, `"Saved in Documents"` badges, clear partial-failure alert, and a **Retry Session Creation** action.
+8. **Files Changed:**
+   - [backend/src/config/database.js](../backend/src/config/database.js)
+   - [backend/test/database.test.js](../backend/test/database.test.js)
+   - [backend/test/session-upload-flow.test.js](../backend/test/session-upload-flow.test.js)
+   - [frontend/src/lib/study-sessions-api.js](../frontend/src/lib/study-sessions-api.js)
+   - [frontend/src/components/notewise/welcome-session-hub.jsx](../frontend/src/components/notewise/welcome-session-hub.jsx)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\backend test`: `238` of `238` tests passed (`0` failed), including pool resilience checks and `createSessionWithPendingUploads` retry/partial-failure/association-verification tests.
+   - Frontend ESLint and production build checks run alongside this update.
+10. **Learning:**
+    - Multi-step workflows combining external uploads (`POST /api/documents`) and DB record creation (`POST /api/study-sessions`) should persist each completed step's ID client-side so retrying the second step is idempotent and never duplicates uploads.
+
 ### Configuration
 
 _No issues recorded yet._

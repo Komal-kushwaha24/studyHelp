@@ -45,6 +45,10 @@ export const createStudySessionSchema = z
         `Title must be at most ${STUDY_SESSION_TITLE_MAX_LENGTH} characters`,
       ),
     description: optionalDescriptionSchema,
+    clientRequestId: z
+      .string()
+      .uuid("Invalid client request ID")
+      .optional(),
     documentIds: z
       .array(z.string().uuid("Invalid document ID"))
       .max(

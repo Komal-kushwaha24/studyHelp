@@ -13,6 +13,7 @@ const SESSION_WITH_DOCS_SELECT = `
     s.id,
     s.title,
     s.description,
+    s.client_request_id,
     s.created_at,
     s.updated_at,
     COUNT(d.id)::int AS document_count,
@@ -49,6 +50,7 @@ function normalizeSessionRow(row) {
     id: row.id,
     title: row.title,
     description: row.description ?? null,
+    client_request_id: row.client_request_id ?? null,
     document_count:
       typeof row.document_count === "number" ? row.document_count : documents.length,
     documents,
@@ -124,7 +126,12 @@ export function createCreateStudySessionController({
       const userId = getAuthenticatedUserId(req, res);
       if (!userId) return undefined;
 
-      const { title, description = null, documentIds = [] } = req.body;
+      const {
+        title,
+        description = null,
+        documentIds = [],
+        clientRequestId = null,
+      } = req.body;
 
       const outcome = await runInTransaction(async (txQuery) => {
         if (documentIds.length > 0) {
@@ -142,11 +149,48 @@ export function createCreateStudySessionController({
           }
         }
 
+        // Idempotent recovery path: if this user already created a session with
+        // the same clientRequestId (e.g. response lost during browser refresh),
+        // return that session and complete any missing document associations.
+        if (clientRequestId) {
+          const existingRows = await txQuery(
+            `SELECT id
+             FROM study_sessions
+             WHERE user_id = $1
+               AND client_request_id = $2`,
+            [userId, clientRequestId],
+          );
+
+          if (existingRows.length > 0) {
+            const existingId = existingRows[0].id;
+            for (const docId of documentIds) {
+              await txQuery(
+                `INSERT INTO study_session_documents (study_session_id, document_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (study_session_id, document_id) DO NOTHING`,
+                [existingId, docId],
+              );
+            }
+            const existingSession = await loadOwnedSessionWithDocuments(
+              txQuery,
+              existingId,
+              userId,
+            );
+            return { studySession: existingSession, deduplicated: true };
+          }
+        }
+
         const insertedSessions = await txQuery(
-          `INSERT INTO study_sessions (user_id, title, description)
-           VALUES ($1, $2, $3)
-           RETURNING id`,
-          [userId, title, description],
+          clientRequestId
+            ? `INSERT INTO study_sessions (user_id, title, description, client_request_id)
+               VALUES ($1, $2, $3, $4)
+               RETURNING id`
+            : `INSERT INTO study_sessions (user_id, title, description)
+               VALUES ($1, $2, $3)
+               RETURNING id`,
+          clientRequestId
+            ? [userId, title, description, clientRequestId]
+            : [userId, title, description],
         );
 
         const createdId = insertedSessions[0]?.id;
@@ -168,7 +212,7 @@ export function createCreateStudySessionController({
           createdId,
           userId,
         );
-        return { studySession: fullSession };
+        return { studySession: fullSession, deduplicated: false };
       });
 
       if (outcome.missingDocuments) {
@@ -178,9 +222,10 @@ export function createCreateStudySessionController({
         });
       }
 
-      return res.status(201).json({
+      return res.status(outcome.deduplicated ? 200 : 201).json({
         success: true,
         studySession: outcome.studySession,
+        ...(outcome.deduplicated ? { deduplicated: true } : {}),
       });
     } catch (error) {
       if (error?.code === "23503") {

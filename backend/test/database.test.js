@@ -120,12 +120,17 @@ test("pool shutdown closes the supplied pool", async () => {
   assert.equal(ended, true);
 });
 
-test("database pool enables certificate verification", async () => {
+test("database pool enables certificate verification and resilience settings", async () => {
   const pool = createPostgresPool("postgresql://test:test@localhost:5432/test");
 
   try {
     assert.equal(pool.options.ssl.rejectUnauthorized, true);
     assert.equal(typeof pool.options.ssl.ca, "string");
+    assert.equal(pool.options.max, 10);
+    assert.equal(pool.options.idleTimeoutMillis, 20_000);
+    assert.equal(pool.options.connectionTimeoutMillis, 10_000);
+    assert.equal(pool.options.keepAlive, true);
+    assert.equal(pool.options.keepAliveInitialDelayMillis, 10_000);
   } finally {
     await pool.end();
   }

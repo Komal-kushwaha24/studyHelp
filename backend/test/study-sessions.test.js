@@ -87,7 +87,7 @@ function createInMemorySessionDb(initialDocs = []) {
       }
 
       if (sql.includes("INSERT INTO study_sessions")) {
-        const [userId, title, description] = params;
+        const [userId, title, description, clientRequestId = null] = params;
         const id = `55555555-5555-4555-8555-${String(seq++).padStart(12, "0")}`;
         const now = new Date(1700000000000 + seq * 1000).toISOString();
         working.sessions.push({
@@ -95,6 +95,7 @@ function createInMemorySessionDb(initialDocs = []) {
           user_id: userId,
           title,
           description: description ?? null,
+          client_request_id: clientRequestId ?? null,
           created_at: now,
           updated_at: now,
         });
@@ -143,6 +144,21 @@ function createInMemorySessionDb(initialDocs = []) {
           .map((l) => working.documents.find((d) => d.id === l.document_id && d.user_id === found.user_id))
           .filter(Boolean);
         return [{ ...found, document_count: attached.length, documents: attached }];
+      }
+
+      if (
+        sql.includes("SELECT id") &&
+        sql.includes("FROM study_sessions") &&
+        sql.includes("client_request_id = $2")
+      ) {
+        const [userId, clientRequestId] = params;
+        return working.sessions
+          .filter(
+            (s) =>
+              s.user_id === userId &&
+              s.client_request_id === clientRequestId,
+          )
+          .map((s) => ({ id: s.id }));
       }
 
       if (
@@ -856,4 +872,53 @@ test("DELETE /api/study-sessions/:id rolls back on Storage failure and succeeds 
       },
     },
   );
+});
+
+test("POST /api/study-sessions is idempotent by clientRequestId and attaches missing documents without duplicating session", async () => {
+  const db = createInMemorySessionDb([
+    makeDoc(DOC_A_1, USER_A, "Doc 1"),
+    makeDoc(DOC_A_2, USER_A, "Doc 2"),
+  ]);
+  const clientRequestId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+  await withStudySessionApp(db, async (baseUrl) => {
+    const firstRes = await fetch(`${baseUrl}/api/study-sessions`, {
+      method: "POST",
+      headers: {
+        Authorization: makeAuthHeader(USER_A),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        title: "Idempotent Session",
+        clientRequestId,
+        documentIds: [DOC_A_1],
+      }),
+    });
+    const firstBody = await firstRes.json();
+
+    assert.equal(firstRes.status, 201);
+    assert.equal(firstBody.studySession.client_request_id, clientRequestId);
+    assert.equal(db.state.sessions.length, 1);
+
+    // Retry simulating lost response + completing second PDF association.
+    const retryRes = await fetch(`${baseUrl}/api/study-sessions`, {
+      method: "POST",
+      headers: {
+        Authorization: makeAuthHeader(USER_A),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        title: "Idempotent Session",
+        clientRequestId,
+        documentIds: [DOC_A_1, DOC_A_2],
+      }),
+    });
+    const retryBody = await retryRes.json();
+
+    assert.equal(retryRes.status, 200);
+    assert.equal(retryBody.deduplicated, true);
+    assert.equal(retryBody.studySession.id, firstBody.studySession.id);
+    assert.equal(db.state.sessions.length, 1);
+    assert.equal(retryBody.studySession.document_count, 2);
+  });
 });

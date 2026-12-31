@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
@@ -13,7 +13,11 @@ import {
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/defaults'
 import { formatDocumentSize } from '@/lib/documents-api'
 import {
-  normalizeSessionDescription,
+  clearPendingSessionDraft,
+  createSessionWithPendingUploads,
+  loadPendingSessionDraft,
+  reconcilePendingSessionDraft,
+  savePendingSessionDraft,
   STUDY_SESSION_DESCRIPTION_MAX_LENGTH,
   STUDY_SESSION_TITLE_MAX_LENGTH,
 } from '@/lib/study-sessions-api'
@@ -59,23 +63,72 @@ export function validatePdfSelectionUi(file, existingKeys = new Set()) {
 export function CreateStudySessionFlow() {
   const navigate = useNavigate()
   const { addDocument } = useAppState()
-  const { status } = useAuth()
-  const { documents: libraryDocs, uploadPdf } = useDocuments()
-  const { createStudySession } = useStudySessions()
+  const { status, user } = useAuth()
+  const { documents: libraryDocs, isLoading: docsLoading, uploadPdf } = useDocuments()
+  const {
+    studySessions,
+    isLoading: sessionsLoading,
+    createStudySession,
+  } = useStudySessions()
+  const currentUserId = status === 'authenticated' ? user?.id || '' : ''
   const isAuthenticated = status === 'authenticated'
   const fileInputRef = useRef(null)
   const localItemIdRef = useRef(1)
+  const submittingRef = useRef(false)
+  const clientRequestIdRef = useRef(null)
 
   const [sessionTitle, setSessionTitle] = useState('')
   const [description, setDescription] = useState('')
   const [mode, setMode] = useState('pdf') // 'pdf' | 'library' | 'text'
   const [selectedMaterials, setSelectedMaterials] = useState([])
   const [selectedLibraryIds, setSelectedLibraryIds] = useState([])
+  const [uploadedByKey, setUploadedByKey] = useState({})
+  const [sessionCreationFailed, setSessionCreationFailed] = useState(false)
+  const [draftVersion, setDraftVersion] = useState(0)
   const [textTitle, setTextTitle] = useState('')
   const [pastedText, setPastedText] = useState('')
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+
+  // Reconcile any persisted incomplete draft against live PostgreSQL data.
+  // Never treats unreferenced global documents as pending session uploads.
+  const persistedDraft = useMemo(() => {
+    void draftVersion
+    if (!currentUserId) return null
+    return loadPendingSessionDraft(currentUserId)
+  }, [currentUserId, draftVersion])
+
+  const recovery = useMemo(() => {
+    if (!persistedDraft || docsLoading || sessionsLoading) {
+      return { status: 'none' }
+    }
+    return reconcilePendingSessionDraft({
+      draft: persistedDraft,
+      documents: libraryDocs,
+      studySessions,
+    })
+  }, [persistedDraft, docsLoading, sessionsLoading, libraryDocs, studySessions])
+
+  function dismissRecoveryDraft() {
+    if (currentUserId) {
+      clearPendingSessionDraft(currentUserId)
+    }
+    setSessionCreationFailed(false)
+    setDraftVersion((v) => v + 1)
+  }
+
+  function getOrCreateClientRequestId(overrideId = null) {
+    if (overrideId) {
+      clientRequestIdRef.current = overrideId
+      return overrideId
+    }
+    if (!clientRequestIdRef.current) {
+      clientRequestIdRef.current =
+        globalThis?.crypto?.randomUUID?.() || null
+    }
+    return clientRequestIdRef.current
+  }
 
   function toggleLibraryDoc(docId) {
     setError('')
@@ -145,12 +198,11 @@ export function CreateStudySessionFlow() {
     setPastedText('')
   }
 
-  async function handleContinueToWorkspace(e) {
-    e.preventDefault()
-    if (submitting) return
+  async function runCreateOrRetry(draftOverride = null) {
+    if (submittingRef.current || submitting) return
     setError('')
 
-    const title = sessionTitle.trim()
+    const title = (draftOverride?.title ?? sessionTitle).trim()
     if (!title) {
       setError('Please enter a study-session title.')
       return
@@ -161,29 +213,66 @@ export function CreateStudySessionFlow() {
       return
     }
 
-    const pdfItems = selectedMaterials.filter((item) => item.sourceType === 'pdf')
-    const textItems = selectedMaterials.filter((item) => item.sourceType === 'text')
+    const activePdfItems = draftOverride
+      ? []
+      : selectedMaterials.filter((item) => item.sourceType === 'pdf')
+    const activeUploadedByKey = draftOverride?.uploadedByKey ?? uploadedByKey
+    const activeLibraryIds = draftOverride?.selectedLibraryIds ?? selectedLibraryIds
+    const activeDescription = draftOverride?.description ?? description
+    const activeClientRequestId = getOrCreateClientRequestId(
+      draftOverride?.clientRequestId ?? null,
+    )
+    const textItems = draftOverride
+      ? []
+      : selectedMaterials.filter((item) => item.sourceType === 'text')
 
+    submittingRef.current = true
     setSubmitting(true)
     try {
-      const uploadedIds = []
-      for (const item of pdfItems) {
-        const uploaded = await uploadPdf({ file: item.rawFile })
-        if (uploaded?.id) {
-          uploadedIds.push(uploaded.id)
-        }
-      }
-
-      const documentIds = Array.from(new Set([...uploadedIds, ...selectedLibraryIds]))
-      const createdSession = await createStudySession({
+      const outcome = await createSessionWithPendingUploads({
+        pdfItems: activePdfItems,
+        existingUploadedByKey: activeUploadedByKey,
+        selectedLibraryIds: activeLibraryIds,
         title,
-        description: normalizeSessionDescription(description),
-        documentIds,
+        description: activeDescription,
+        clientRequestId: activeClientRequestId,
+        uploadPdf,
+        createStudySession,
+        onDraftChange: (nextDraft) => {
+          if (currentUserId) {
+            savePendingSessionDraft(currentUserId, nextDraft)
+          }
+        },
       })
 
-      if (!createdSession?.id) {
-        throw new Error('Study session could not be created.')
+      setUploadedByKey(outcome.uploadedByKey || {})
+
+      if (!outcome.ok) {
+        setDraftVersion((v) => v + 1)
+        if (outcome.stage === 'session') {
+          setSessionCreationFailed(true)
+          const savedCount = outcome.uploadedDocumentIds?.length || 0
+          const savedPrefix =
+            savedCount > 0
+              ? `${savedCount === 1 ? 'Your PDF is' : `All ${savedCount} PDFs are`} saved in Documents, but Study Session creation failed: `
+              : 'Study Session creation failed: '
+          setError(
+            `${savedPrefix}${outcome.error} Click Retry Session Creation to finish without re-uploading.`,
+          )
+        } else {
+          setSessionCreationFailed(false)
+          setError(outcome.error || 'Failed to upload PDF. Please try again.')
+        }
+        return
       }
+
+      if (currentUserId) {
+        clearPendingSessionDraft(currentUserId)
+      }
+      clientRequestIdRef.current = null
+      setSessionCreationFailed(false)
+      setDraftVersion((v) => v + 1)
+      const createdSession = outcome.session
 
       for (const item of textItems) {
         addDocument(createdSession.id, {
@@ -200,11 +289,20 @@ export function CreateStudySessionFlow() {
       }
 
       navigate(`/courses/${encodeURIComponent(createdSession.id)}/original`)
-    } catch (err) {
-      setError(err?.message || 'Failed to create study session. Please try again.')
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
+  }
+
+  async function handleContinueToWorkspace(e) {
+    e.preventDefault()
+    await runCreateOrRetry()
+  }
+
+  async function handleResumePendingDraft() {
+    if (!persistedDraft) return
+    await runCreateOrRetry(persistedDraft)
   }
 
   return (
@@ -224,6 +322,80 @@ export function CreateStudySessionFlow() {
       </div>
 
       <form className="card welcome-hub-card stack" style={{ gap: 20 }} onSubmit={handleContinueToWorkspace}>
+        {recovery.status !== 'none' && !sessionCreationFailed && (
+          <div
+            className="inline-alert inline-alert--warning between"
+            role="status"
+            style={{ flexWrap: 'wrap', gap: 10 }}
+          >
+            <span className="row" style={{ gap: 8, minWidth: 0 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0 }} />
+              <span className="small">
+                {recovery.status === 'completed' && (
+                  <>
+                    Previous session <strong>{recovery.session.title}</strong> was created and all
+                    PDFs are linked.
+                  </>
+                )}
+                {recovery.status === 'association_incomplete' && (
+                  <>
+                    Session <strong>{recovery.session.title}</strong> was created, but{' '}
+                    {recovery.missingDocumentIds.length} PDF(s) still need to be linked.
+                  </>
+                )}
+                {recovery.status === 'uploaded_pending_session' && (
+                  <>
+                    Incomplete session found for <strong>{persistedDraft?.title || 'Untitled Session'}</strong>:{' '}
+                    {recovery.confirmedDocumentIds.length} PDF(s) are already saved in Documents.
+                    Resume to finish without re-uploading.
+                  </>
+                )}
+                {recovery.status === 'uploading' && (
+                  <>
+                    A previous PDF upload (
+                    {recovery.pendingFileNames.join(', ') || 'PDF'}) was interrupted.
+                    Please re-select it or check your Documents folder.
+                  </>
+                )}
+              </span>
+            </span>
+            <div className="row" style={{ gap: 8 }}>
+              {recovery.status === 'completed' && (
+                <button
+                  type="button"
+                  className="button small-button"
+                  onClick={() => {
+                    const targetId = recovery.session.id
+                    dismissRecoveryDraft()
+                    navigate(`/courses/${encodeURIComponent(targetId)}/original`)
+                  }}
+                >
+                  Open Study Session
+                </button>
+              )}
+              {(recovery.status === 'uploaded_pending_session' ||
+                recovery.status === 'association_incomplete') && (
+                <button
+                  type="button"
+                  className="button small-button"
+                  disabled={submitting}
+                  onClick={handleResumePendingDraft}
+                >
+                  {submitting ? 'Resuming...' : 'Resume Session Creation'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="button secondary small-button"
+                disabled={submitting}
+                onClick={dismissRecoveryDraft}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Step 1: Session Title */}
         <div className="stack" style={{ gap: 12 }}>
           <label className="label">
@@ -420,9 +592,25 @@ export function CreateStudySessionFlow() {
         </div>
 
         {error && (
-          <div className="inline-alert inline-alert--error" role="alert">
-            <AlertCircle size={15} />
-            <span>{error}</span>
+          <div
+            className="inline-alert inline-alert--error between"
+            role="alert"
+            style={{ flexWrap: 'wrap', gap: 10 }}
+          >
+            <span className="row" style={{ gap: 8, minWidth: 0 }}>
+              <AlertCircle size={15} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
+            </span>
+            {sessionCreationFailed && (
+              <button
+                type="button"
+                className="button small-button"
+                disabled={submitting}
+                onClick={runCreateOrRetry}
+              >
+                {submitting ? 'Retrying...' : 'Retry Session Creation'}
+              </button>
+            )}
           </div>
         )}
 
@@ -478,15 +666,27 @@ export function CreateStudySessionFlow() {
                   </div>
                   <div className="row" style={{ gap: 8 }}>
                     <span className="pill">
-                      {item.sourceType === 'pdf' ? 'Ready to upload' : 'Added text'}
+                      {item.sourceType === 'pdf'
+                        ? uploadedByKey[item.key]
+                          ? 'Saved in Documents'
+                          : 'Ready to upload'
+                        : 'Added text'}
                     </span>
                     <button
                       type="button"
                       className="icon-button"
                       aria-label={`Remove ${item.name}`}
-                      onClick={() =>
+                      disabled={submitting}
+                      onClick={() => {
                         setSelectedMaterials((prev) => prev.filter((s) => s.id !== item.id))
-                      }
+                        if (item.sourceType === 'pdf' && uploadedByKey[item.key]) {
+                          setUploadedByKey((prev) => {
+                            const next = { ...prev }
+                            delete next[item.key]
+                            return next
+                          })
+                        }
+                      }}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -516,12 +716,16 @@ export function CreateStudySessionFlow() {
           )}
           <button type="submit" className="button" disabled={submitting}>
             {submitting
-              ? selectedMaterials.some((item) => item.sourceType === 'pdf')
+              ? selectedMaterials.some(
+                  (item) => item.sourceType === 'pdf' && !uploadedByKey[item.key],
+                )
                 ? 'Uploading PDF(s)...'
                 : 'Creating session...'
-              : isAuthenticated
-                ? 'Continue to Study Workspace'
-                : 'Sign up to continue'}{' '}
+              : sessionCreationFailed
+                ? 'Retry Session Creation'
+                : isAuthenticated
+                  ? 'Continue to Study Workspace'
+                  : 'Sign up to continue'}{' '}
             <ArrowRight size={15} />
           </button>
         </div>
