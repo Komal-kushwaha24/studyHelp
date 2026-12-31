@@ -1,6 +1,10 @@
 import cors from "cors";
 import "./config/env.js";
 import express from "express";
+import {
+  checkDatabaseHealth,
+  closePostgresPool,
+} from "./config/database.js";
 import { ragConfig } from "./config/rag.js";
 import authRoutes from "./routes/auth.routes.js";
 import documentRoutes from "./routes/document.routes.js";
@@ -10,6 +14,10 @@ import studySessionRoutes from "./routes/studySession.routes.js";
 import tutorRoutes from "./routes/tutor.routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { ingestionService } from "./services/rag/ingestion.service.js";
+import {
+  createGracefulShutdown,
+  createHealthController,
+} from "./utils/gracefulShutdown.js";
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -23,6 +31,10 @@ app.use(
 );
 
 app.use(express.json());
+app.get(
+  "/api/health",
+  createHealthController({ verifyDatabaseHealth: checkDatabaseHealth }),
+);
 app.use("/api/auth", authRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/study-sessions", studySessionRoutes);
@@ -71,10 +83,13 @@ if (typeof recoveryTimer.unref === "function") {
   recoveryTimer.unref();
 }
 
-function stopRecoveryTimer() {
-  clearInterval(recoveryTimer);
-}
-process.on("SIGTERM", stopRecoveryTimer);
-process.on("SIGINT", stopRecoveryTimer);
+const shutdown = createGracefulShutdown({
+  server,
+  closePool: closePostgresPool,
+  stopTimers: () => clearInterval(recoveryTimer),
+});
 
-export { app, server };
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+
+export { app, server, shutdown };

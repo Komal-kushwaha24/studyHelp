@@ -25,6 +25,19 @@ const router = Router();
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
+// Limit credential attempts per IP to deter brute-force attacks and account spam.
+const registerLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MINUTES_MS,
+  maxRequests: 10,
+  message: "Too many registration attempts. Please try again later.",
+});
+
+const loginLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MINUTES_MS,
+  maxRequests: 10,
+  message: "Too many login attempts. Please try again later.",
+});
+
 // Limit password-reset requests per IP to prevent inbox flooding and token spam.
 const forgotPasswordLimiter = createRateLimiter({
   windowMs: FIFTEEN_MINUTES_MS,
@@ -41,12 +54,14 @@ const resetPasswordLimiter = createRateLimiter({
 // Public credential endpoints validate and normalize request bodies with Zod.
 router.post(
   "/register",
+  registerLimiter,
   validateRequest(registrationSchema),
   register,
 );
 
 router.post(
   "/login",
+  loginLimiter,
   validateRequest(loginSchema),
   login,
 );

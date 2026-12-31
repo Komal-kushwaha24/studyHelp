@@ -133,87 +133,124 @@ export function createCreateStudySessionController({
         clientRequestId = null,
       } = req.body;
 
-      const outcome = await runInTransaction(async (txQuery) => {
-        if (documentIds.length > 0) {
-          // Enforce document ownership before linking so a caller cannot attach another user's PDF UUID.
-          const ownedDocs = await txQuery(
-            `SELECT id
-             FROM documents
-             WHERE id = ANY($1::uuid[])
-               AND user_id = $2`,
-            [documentIds, userId],
-          );
-
-          if (ownedDocs.length !== documentIds.length) {
-            return { missingDocuments: true };
-          }
-        }
-
-        // Idempotent recovery path: if this user already created a session with
-        // the same clientRequestId (e.g. response lost during browser refresh),
-        // return that session and complete any missing document associations.
-        if (clientRequestId) {
-          const existingRows = await txQuery(
-            `SELECT id
-             FROM study_sessions
-             WHERE user_id = $1
-               AND client_request_id = $2`,
-            [userId, clientRequestId],
-          );
-
-          if (existingRows.length > 0) {
-            const existingId = existingRows[0].id;
-            for (const docId of documentIds) {
-              await txQuery(
-                `INSERT INTO study_session_documents (study_session_id, document_id)
-                 VALUES ($1, $2)
-                 ON CONFLICT (study_session_id, document_id) DO NOTHING`,
-                [existingId, docId],
-              );
-            }
-            const existingSession = await loadOwnedSessionWithDocuments(
-              txQuery,
-              existingId,
-              userId,
-            );
-            return { studySession: existingSession, deduplicated: true };
-          }
-        }
-
-        const insertedSessions = await txQuery(
-          clientRequestId
-            ? `INSERT INTO study_sessions (user_id, title, description, client_request_id)
-               VALUES ($1, $2, $3, $4)
-               RETURNING id`
-            : `INSERT INTO study_sessions (user_id, title, description)
-               VALUES ($1, $2, $3)
-               RETURNING id`,
-          clientRequestId
-            ? [userId, title, description, clientRequestId]
-            : [userId, title, description],
-        );
-
-        const createdId = insertedSessions[0]?.id;
-        if (!createdId) {
-          throw new Error("Failed to create study session.");
-        }
-
+      const attachMissingAndLoad = async (txQuery, sessionId) => {
         for (const docId of documentIds) {
           await txQuery(
             `INSERT INTO study_session_documents (study_session_id, document_id)
              VALUES ($1, $2)
              ON CONFLICT (study_session_id, document_id) DO NOTHING`,
-            [createdId, docId],
+            [sessionId, docId],
           );
         }
+        return loadOwnedSessionWithDocuments(txQuery, sessionId, userId);
+      };
 
-        const fullSession = await loadOwnedSessionWithDocuments(
-          txQuery,
-          createdId,
-          userId,
-        );
-        return { studySession: fullSession, deduplicated: false };
-      });
+      const executeCreate = () =>
+        runInTransaction(async (txQuery) => {
+          if (documentIds.length > 0) {
+            // Enforce document ownership before linking so a caller cannot attach another user's PDF UUID.
+            const ownedDocs = await txQuery(
+              `SELECT id
+               FROM documents
+               WHERE id = ANY($1::uuid[])
+                 AND user_id = $2`,
+              [documentIds, userId],
+            );
+
+            if (ownedDocs.length !== documentIds.length) {
+              return { missingDocuments: true };
+            }
+          }
+
+          // Idempotent recovery path: if this user already created a session with
+          // the same clientRequestId (e.g. response lost during browser refresh),
+          // return that session and complete any missing document associations.
+          if (clientRequestId) {
+            const existingRows = await txQuery(
+              `SELECT id
+               FROM study_sessions
+               WHERE user_id = $1
+                 AND client_request_id = $2`,
+              [userId, clientRequestId],
+            );
+
+            if (existingRows.length > 0) {
+              const existingSession = await attachMissingAndLoad(
+                txQuery,
+                existingRows[0].id,
+              );
+              return { studySession: existingSession, deduplicated: true };
+            }
+          }
+
+          const insertedSessions = await txQuery(
+            clientRequestId
+              ? `INSERT INTO study_sessions (user_id, title, description, client_request_id)
+                 VALUES ($1, $2, $3, $4)
+                 RETURNING id`
+              : `INSERT INTO study_sessions (user_id, title, description)
+                 VALUES ($1, $2, $3)
+                 RETURNING id`,
+            clientRequestId
+              ? [userId, title, description, clientRequestId]
+              : [userId, title, description],
+          );
+
+          const createdId = insertedSessions[0]?.id;
+          if (!createdId) {
+            throw new Error("Failed to create study session.");
+          }
+
+          const fullSession = await attachMissingAndLoad(txQuery, createdId);
+          return { studySession: fullSession, deduplicated: false };
+        });
+
+      let outcome;
+      try {
+        outcome = await executeCreate();
+      } catch (error) {
+        // Under concurrent requests sharing (user_id, client_request_id), the
+        // partial unique index rejects the second INSERT with 23505 and aborts
+        // that transaction. Recover in a fresh transaction and return the winning
+        // session with any missing document links attached.
+        if (error?.code === "23505" && clientRequestId) {
+          outcome = await runInTransaction(async (txQuery) => {
+            if (documentIds.length > 0) {
+              const ownedDocs = await txQuery(
+                `SELECT id
+                 FROM documents
+                 WHERE id = ANY($1::uuid[])
+                   AND user_id = $2`,
+                [documentIds, userId],
+              );
+
+              if (ownedDocs.length !== documentIds.length) {
+                return { missingDocuments: true };
+              }
+            }
+
+            const existingRows = await txQuery(
+              `SELECT id
+               FROM study_sessions
+               WHERE user_id = $1
+                 AND client_request_id = $2`,
+              [userId, clientRequestId],
+            );
+
+            if (existingRows.length === 0) {
+              throw error;
+            }
+
+            const existingSession = await attachMissingAndLoad(
+              txQuery,
+              existingRows[0].id,
+            );
+            return { studySession: existingSession, deduplicated: true };
+          });
+        } else {
+          throw error;
+        }
+      }
 
       if (outcome.missingDocuments) {
         return res.status(404).json({

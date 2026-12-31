@@ -77,8 +77,39 @@ React component state (`uploadedByKey`, `sessionTitle`, `sessionCreationFailed`)
 
 ---
 
-## 4. Automated Test Coverage
+## 4. Issue 4 — Missing Rate Limiting on Login & Registration
 
+### Symptoms
+`POST /api/auth/forgot-password` and `POST /api/auth/reset-password` were rate-limited, but `POST /api/auth/login` and `POST /api/auth/register` had no rate-limiting middleware attached.
+
+### Fix
+Reused existing `createRateLimiter` middleware in [auth.routes.js](../backend/src/routes/auth.routes.js) before Zod validation and DB queries:
+- **`POST /api/auth/register`:** `10` requests / `15` min per IP → HTTP `429` + `Retry-After` (`"Too many registration attempts. Please try again later."`).
+- **`POST /api/auth/login`:** `10` requests / `15` min per IP → HTTP `429` + `Retry-After` (`"Too many login attempts. Please try again later."`).
+- **Note:** Uses the existing in-memory fixed-window limiter suitable for single-instance development/small-scale deployments; production multi-instance setups should switch to a shared store (e.g., Redis).
+
+---
+
+## 5. Phase 1 Backend Reliability Improvements
+
+### Implemented Changes
+1. **Graceful Shutdown (`SIGTERM` / `SIGINT`):**
+   - Added [gracefulShutdown.js](../backend/src/utils/gracefulShutdown.js) (`createGracefulShutdown`) and wired it in [server.js](../backend/src/server.js).
+   - Single-flight guard prevents duplicate simultaneous shutdown executions.
+   - Stops background timers (`recoveryTimer`), drains in-flight HTTP requests via `server.close()`, closes idle HTTP keep-alive sockets immediately with a `100 ms` re-sweep via `server.closeIdleConnections()` (so sockets becoming idle after active requests finish do not delay shutdown), closes the PostgreSQL pool via `closePostgresPool()`, and enforces a bounded `10_000 ms` timeout.
+2. **Concurrent `23505` Idempotency Race Handling:**
+   - Updated `createCreateStudySessionController` in [studySession.controller.js](../backend/src/controllers/studySession.controller.js) to catch PostgreSQL `23505` when `clientRequestId` is provided, open a fresh recovery transaction (since PostgreSQL aborts the original transaction on error), attach any missing `study_session_documents` rows, and return HTTP `200` with `deduplicated: true`.
+   - Unrelated `23505` errors (where no matching `(user_id, client_request_id)` row exists) are rethrown rather than swallowed.
+3. **Database Health Endpoint (`GET /api/health`):**
+   - Added `createHealthController` in [gracefulShutdown.js](../backend/src/utils/gracefulShutdown.js) and mounted `GET /api/health` in [server.js](../backend/src/server.js).
+   - Reuses `checkDatabaseHealth()`; returns `200` `{ success: true, status: "ok", database: "connected" }` or `503` `{ success: false, status: "degraded", database: "unavailable" }` with zero raw DB error leakage.
+
+---
+
+## 6. Automated Test Coverage
+
+- [server-reliability.test.js](../backend/test/server-reliability.test.js): Verifies `SIGTERM` / `SIGINT` shutdown order, duplicate-call single-flight guard, timeout forced exit (`1`), active in-flight HTTP request draining + idle keep-alive socket cleanup + stopped timers, and `GET /api/health` (`200` available / `503` unavailable / `503` timeout without leaking secrets).
+- [auth-rate-limit.test.js](../backend/test/auth-rate-limit.test.js): Verifies both `POST /api/auth/login` and `POST /api/auth/register` enforce `10` requests / `15` min per IP and return HTTP `429` with `Retry-After` on attempt #11.
 - [database.test.js](../backend/test/database.test.js): Verifies SSL verification and pool resilience options (`max`, `idleTimeoutMillis`, `connectionTimeoutMillis`, `keepAlive`, `keepAliveInitialDelayMillis`).
 - [study-sessions.test.js](../backend/test/study-sessions.test.js):
   - Idempotent `POST /api/study-sessions` by `clientRequestId` (returns `200` + `deduplicated: true`, no duplicate session, attaches missing document links).
@@ -96,7 +127,7 @@ React component state (`uploadedByKey`, `sessionTitle`, `sessionCreationFailed`)
 
 ---
 
-## 5. Manual Step Required
+## 7. Manual Step Required
 
 Run the additive migration in the Supabase SQL Editor before using `clientRequestId` against the live database:
 - [20261231150000_add_study_session_client_request_id.sql](../supabase/migrations/20261231150000_add_study_session_client_request_id.sql)

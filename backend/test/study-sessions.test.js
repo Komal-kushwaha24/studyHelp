@@ -922,3 +922,125 @@ test("POST /api/study-sessions is idempotent by clientRequestId and attaches mis
     assert.equal(retryBody.studySession.document_count, 2);
   });
 });
+
+test("POST /api/study-sessions recovers from concurrent 23505 unique-index race and does not swallow unrelated 23505 errors", async () => {
+  const clientRequestId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const winningSession = {
+    id: "55555555-5555-4555-8555-000000000099",
+    user_id: USER_A,
+    title: "Race Winner",
+    description: null,
+    client_request_id: clientRequestId,
+    created_at: "2026-12-31T10:00:00Z",
+    updated_at: "2026-12-31T10:00:00Z",
+  };
+
+  let txCount = 0;
+  let linkedDocIds = [DOC_A_1];
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  });
+
+  // 1. Concurrent 23505 caused by matching (user_id, client_request_id).
+  const controller = createCreateStudySessionController({
+    runInTransaction: async (cb) => {
+      txCount += 1;
+      const currentTx = txCount;
+      return cb(async (sql, params) => {
+        if (sql.includes("FROM documents")) {
+          return params[0].map((id) => ({ id }));
+        }
+        if (sql.includes("client_request_id = $2")) {
+          // First transaction misses before winner commits; recovery transaction finds winner.
+          return currentTx === 1 ? [] : [{ id: winningSession.id }];
+        }
+        if (sql.includes("INSERT INTO study_sessions")) {
+          const raceError = new Error("Database query failed.");
+          raceError.code = "23505";
+          throw raceError;
+        }
+        if (sql.includes("INSERT INTO study_session_documents")) {
+          if (!linkedDocIds.includes(params[1])) {
+            linkedDocIds.push(params[1]);
+          }
+          return [];
+        }
+        if (sql.includes("FROM study_sessions AS s")) {
+          return [
+            {
+              ...winningSession,
+              document_count: linkedDocIds.length,
+              documents: linkedDocIds.map((id) => ({ id })),
+            },
+          ];
+        }
+        return [];
+      });
+    },
+  });
+
+  const raceRes = makeRes();
+  await controller(
+    {
+      user: { id: USER_A },
+      body: {
+        title: "Race Winner",
+        clientRequestId,
+        documentIds: [DOC_A_1, DOC_A_2],
+      },
+    },
+    raceRes,
+    (err) => {
+      throw err;
+    },
+  );
+
+  assert.equal(txCount, 2);
+  assert.equal(raceRes.statusCode, 200);
+  assert.equal(raceRes.body.deduplicated, true);
+  assert.equal(raceRes.body.studySession.id, winningSession.id);
+  assert.deepEqual(linkedDocIds, [DOC_A_1, DOC_A_2]);
+
+  // 2. Unrelated 23505 (no matching session row) must NOT be swallowed.
+  const unrelatedController = createCreateStudySessionController({
+    runInTransaction: async (cb) =>
+      cb(async (sql) => {
+        if (sql.includes("client_request_id = $2")) {
+          return [];
+        }
+        if (sql.includes("INSERT INTO study_sessions")) {
+          const err = new Error("Database query failed.");
+          err.code = "23505";
+          throw err;
+        }
+        return [];
+      }),
+  });
+
+  let forwardedError = null;
+  await unrelatedController(
+    {
+      user: { id: USER_A },
+      body: {
+        title: "Unrelated Unique Error",
+        clientRequestId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        documentIds: [],
+      },
+    },
+    makeRes(),
+    (err) => {
+      forwardedError = err;
+    },
+  );
+
+  assert.equal(forwardedError?.code, "23505");
+});
