@@ -117,12 +117,14 @@ export const QUIZ_RESPONSE_JSON_SCHEMA = Object.freeze({
   required: ["questions"],
 });
 
+import { neutralizeBoundaryTags } from "../ai/helpers.js";
+
 /**
- * Neutralize closing delimiter tags inside PDF chunk text so untrusted text
- * cannot escape the `<document_context>` fence.
+ * Neutralize both opening and closing delimiter tags inside PDF chunk text so
+ * untrusted text cannot escape the `<document_context>` fence.
  */
 function sanitizeChunkText(text) {
-  return String(text ?? "").replace(/<\/document_context>/gi, "&lt;/document_context&gt;");
+  return neutralizeBoundaryTags(text, "document_context");
 }
 
 /**

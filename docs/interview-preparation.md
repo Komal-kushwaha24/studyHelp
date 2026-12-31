@@ -11,12 +11,23 @@ schemas, and architectural trade-offs.
 
 ## Current Implementation Scope (Interview Boundary)
 
-| Area | Implemented Today | Not Yet Implemented |
+| Area | Implemented Today | Planned / Next |
 | --- | --- | --- |
-| **Backend & Database** | Express 5 server, `pg` pool + `withTransaction`, TLS verification (`prod-ca-2021.crt`), RLS-enabled tables | Automated migration runner CLI |
-| **Authentication** | `register`, `login`, `refresh` (rotation + reuse detection), `logout`, `authenticate` middleware, `GET /api/auth/me`, `forgot-password`, `reset-password` | Session listing / per-device UI, OAuth, RBAC |
-| **Frontend Auth** | React 19 + Vite `/api` proxy, native `fetch` single-flight refresh, in-memory `AuthProvider`, `ProtectedRoute`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/dashboard` | Vercel production `vercel.json` rewrites (deferred until deploy) |
-| **PDF Management** | `supabase.js` Storage client (`study-materials`), Multer `memoryStorage` + `file-type` signature check, `POST/GET/DELETE /api/documents`, `public.documents` migration | PDF text extraction, chunking, `pgvector` embeddings, RAG, AI Chat/Notes/Quiz |
+| **Backend & Reliability** | Express 5 server, hardened `pg` pool (`max: 10`, keep-alive, timeouts) + `withTransaction`, TLS verification (`prod-ca-2021.crt`), graceful shutdown (`SIGTERM`/`SIGINT`), `GET /api/health` (`SET LOCAL statement_timeout`), `TRUST_PROXY_HOPS`, per-IP & per-user rate limits, safe `23505`/`503` error mapping | Distributed locks / Redis queue (only when scaling to multiple instances) |
+| **Authentication** | `register`, `login`, `refresh` (rotation + reuse detection), `logout`, `authenticate` middleware, `GET`/`PATCH /api/auth/me`, `forgot-password`, `reset-password`, `DELETE /api/auth/account` | Session listing / per-device UI, OAuth, RBAC |
+| **Frontend** | React 19 + Vite 7 IPv4 `/api` proxy, route-level `React.lazy()` (`335.76 kB` main chunk), single-flight refresh, in-memory `AuthProvider`, `ProtectedRoute`, 5-tab Study Workspace, dark/light indigo tokens, removed standalone Progress page & dead files | Split `app-state.jsx`, `SummaryTab` API, component/E2E tests |
+| **PDF & Study Sessions** | Private Supabase Storage (`study-materials`), Multer `memoryStorage` + `file-type` magic bytes, CRUD + signed URLs, PostgreSQL sessions, idempotent `client_request_id` recovery, orphan PDF cleanup | Backend `Paste Text` persistence |
+| **RAG, AI Notes, Quizzes & Flashcards** | Page-aware `unpdf` extraction, chrome cleaning (prose-safe `pg.`/`page` guard), chunking, Gemini embeddings, exact cosine `pgvector` retrieval, MissT Tutor citations, chapter-wise AI Notes (`source_ingestion_id` + Markdown editor), Quizzes (MCQ/TF + scoring + in-flight lock), Flashcards (CRUD + study UI + in-flight lock), canonical Gemini provider contract, shared `neutralizeBoundaryTags()` | `source_ingestion_id` on Quizzes/Flashcards, `ai_usage_logs` metering, Flashcard mastery/SM-2, SSE streaming |
+
+---
+
+## 90-Second Master Project Pitch (Use in Interviews)
+
+> "I built **StudyHelp**, a full-stack document-grounded AI learning platform powered by **MissT Tutor**. Instead of letting an LLM hallucinate general textbook answers, students upload PDFs into isolated Study Sessions backed by **Supabase PostgreSQL**, **pgvector**, and private **Supabase Storage**. Our Node.js + Express backend handles the entire pipeline safely: custom JWT auth with `HttpOnly` refresh rotation and reuse detection, PDF magic-byte validation, page-aware extraction, prose-safe header/footer cleaning, token-budgeted chunking, Gemini embeddings, and exact cosine similarity retrieval.
+>
+> On top of those active chunks, I shipped **chapter-wise AI Notes** (with fenced commits, DB-verified page numbers, and a Markdown Undo/Redo editor), **AI Quizzes** (Zod-validated MCQ/True-False with deterministic server-side scoring), and **AI Flashcards**.
+>
+> For production reliability, I unified the Gemini provider contract so both Tutor answers and structured JSON enforce `finishReason`, `MAX_TOKENS` retry, policy blocks, `thoughtsTokenCount`, and per-attempt `AbortSignal.timeout()`; added single-process in-flight concurrency guards, graceful shutdown with socket draining, `SET LOCAL statement_timeout` health checks, idempotent `client_request_id` session creation, and route-level React lazy-loading that cut our initial JS bundle by **52%** (`702 kB → 336 kB`). Currently **263 backend tests** and **6 frontend API client tests** pass."
 
 ---
 
@@ -38,7 +49,7 @@ schemas, and architectural trade-offs.
 
 #### S1. Locally everything works via Vite proxy, but after deploying frontend to Vercel (`*.vercel.app`) and backend to Render (`*.onrender.com`), `/api/auth/refresh` keeps failing with `401 Refresh token is required.` Why?
 - `vercel.app` and `onrender.com` are on the Public Suffix List (cross-site). Because `getRefreshCookieOptions` sets `sameSite: "lax"` ([tokens.js](../backend/src/utils/tokens.js)), browsers refuse to store or send the `HttpOnly` `refreshToken` cookie on cross-site `fetch` requests.
-- **Solution:** The frontend uses relative `/api/...` paths. Locally, [vite.config.js](../frontend/vite.config.js) proxies `/api` to `http://localhost:3000`. In production, Vercel rewrites `/api/:path*` to the Render backend (or both share one custom parent domain), keeping cookies same-origin.
+- **Solution:** The frontend uses relative `/api/...` paths. Locally, [vite.config.js](../frontend/vite.config.js) proxies `/api` to `http://127.0.0.1:3000` (explicit IPv4 avoids Windows `localhost` reset hiccups). In production, Vercel rewrites `/api/:path*` to the Render backend (or both share one custom parent domain), keeping cookies same-origin.
 
 #### S2. Why do `database.js` and `supabase.js` initialize `pool` / `supabase` to `null` when env vars are missing instead of throwing at module import time?
 - Throwing at top-level import would crash the entire Express server or unit-test runner before unrelated routes or tests can run. Instead, `getPostgresPool()` and `getSupabaseClient()` fail fast with credential-safe error messages (`"DATABASE_URL is not configured."`, `"SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not configured."`) when actually invoked.
@@ -196,3 +207,69 @@ We store the document metadata, including its owner, original filename and stora
 For downloading, the backend verifies document ownership and generates a temporary signed URL. This allows the student to access their PDF without making the entire bucket public.
 
 Since PostgreSQL and Storage are separate systems, we also handle failures using compensating cleanup operations."
+
+---
+
+## 5. RAG Pipeline, MissT Tutor & AI Notes
+
+### Concept Questions
+
+#### C11. Why does StudyHelp keep `MissT Tutor` strictly document-grounded instead of general-purpose chat?
+- Students study specific syllabi and exam notes. Restricting retrieval strictly to the authenticated user's selected PDFs (`document_chunks` filtered by `user_id`, `document_id`, and `active_ingestion_id`) lets the app return page-cited evidence and explicitly admit insufficient context instead of fabricating textbook facts.
+
+#### C12. Why exact cosine similarity over `pgvector` instead of jumping straight to HNSW or Pinecone?
+- Keeping vectors in the existing Supabase PostgreSQL database avoids extra operational cost, keeps transactional consistency with document deletion (`ON DELETE CASCADE`), and supports strict `WHERE user_id = $1 AND document_id = $2` pre-filtering. For academic per-document chunk counts, exact cosine search guarantees 100% recall with zero index-maintenance overhead; HNSW can be added later once measured benchmarks justify it.
+
+#### C13. Why distinguish citation provenance from answer faithfulness?
+- **Provenance** proves a cited chunk ID (`C1`) actually came from the retrieved context and belongs to the right PDF/page range. **Faithfulness** checks whether the prose claim itself is logically supported by that chunk. Validating chunk IDs prevents invented citations, not subtle overstatements — which is why we also evaluate faithfulness separately.
+
+### Scenario-Based Questions
+
+#### S19. `MissT Tutor` stopped mid-sentence on a 7-layer OSI explanation even though all chunks were retrieved. What was the root cause and fix?
+- Hidden reasoning (`thinking`) tokens plus output tokens hit a restrictive `maxOutputTokens` ceiling (`1024`), stopping generation with `finishReason: "MAX_TOKENS"`. Raising `maxOutputTokens` to `4096`, setting `thinkingLevel: "LOW"`, propagating `finishReason` + `truncated` + `thoughtsTokenCount` to the UI, and warning honestly on incomplete answers solved it cleanly without changing Top-K or retrieval.
+
+#### S20. Why does `document_notes` use `UNIQUE (user_id, document_id, chapter_key)` instead of `UNIQUE (user_id, document_id)`?
+- Each chapter needs an independent generation lifecycle, Markdown user-edit buffer, retry lock, and `source_ingestion_id` staleness check — regenerating Chapter 2 must never overwrite or wipe user edits in Chapter 1.
+
+#### S21. How do AI Notes prevent Gemini from inventing wrong page numbers?
+- Gemini only emits symbolic passage labels (`"C1"`, `"C2"`). The backend resolves those labels against the exact PostgreSQL `document_chunks` rows supplied in that batch and computes `pageNumbers` purely from `chunk.pageStart..chunk.pageEnd`.
+
+---
+
+## 6. Quizzes, Flashcards & Production Hardening
+
+### Concept Questions
+
+#### C14. Why score quiz attempts deterministically on the backend instead of trusting the browser?
+- Active quiz fetches strip `correctAnswer` and `explanation` (`toPublicQuizQuestion()`). Scoring in Node.js guarantees tamper-proof scores, strict option validation, and duplicate-attempt protection.
+
+#### C15. Why keep `source_ingestion_id` on generated artifacts?
+- When a user reprocesses a PDF, `document_chunks` are replaced under a new `active_ingestion_id`. Storing `source_ingestion_id` lets the app warn that previously generated Notes (and planned: Quizzes/Flashcards) came from an older ingestion without destroying user study history.
+
+### Scenario-Based Questions
+
+#### S22. A user refreshes the browser right after uploading a PDF while `POST /api/study-sessions` is in flight. How do you prevent duplicates and lost PDFs?
+- The frontend persists a per-user draft (`studyhelp-pending-session:<userId>`) containing uploaded `documentId`s and a UUID `clientRequestId`. On reload, it reconciles against live PostgreSQL data. `POST /api/study-sessions` enforces a partial unique index `(user_id, client_request_id) WHERE client_request_id IS NOT NULL`, catches concurrent `23505` races in a **fresh** transaction (since PostgreSQL aborts the errored transaction), links any missing PDFs, and returns `200` with `deduplicated: true`.
+
+#### S23. What happens when a user double-clicks "Generate Quiz"?
+- `createInFlightGuard()` synchronously acquires `${userId}:${documentId}:quiz` before awaiting DB/Gemini calls and rejects the second request with HTTP `409` (`QUIZ_GENERATION_IN_PROGRESS`). `finally` guarantees release on success, error, or timeout. (Documented as single-process; multi-replica deploys should swap in a DB lease.)
+
+#### S24. How did you fix `/api/health` potentially exhausting the `pg` connection pool during a database hang?
+- A bare `Promise.race()` only rejects the HTTP promise — the SQL query stays open on a connection out of `max: 10`. Checking out a dedicated client with `BEGIN` → `SET LOCAL statement_timeout` → `SELECT 1` → `COMMIT` cancels the query server-side, and the client-side safety timer calls `client.release(true)` to destroy hung sockets immediately.
+
+#### S25. Walk through the `generateGroundedAnswer()` `AbortSignal` bug and `neutralizeBoundaryTags()` `<document_context/>` bypass you caught in review.
+- `generateGroundedAnswer()` previously created `AbortSignal.timeout()` once outside `withRetry()`, so retries reused an already-aborted signal. Moving it inside the retry callback fixes retry deadlines.
+- `neutralizeBoundaryTags()` previously required whitespace before attributes (`(?:\s[^>]*)?`), letting self-closing `<document_context/>` pass untouched. Updating to `<(\/?)\s*${safeTag}(?=[\s/>])[^>]*>` and sharing it across Tutor, Notes, Quiz, and Flashcards closes the gap in one place.
+
+#### S26. How do you keep `globals.css` dark theme consistent with Tailwind v4?
+- Replaced self-referencing `@theme inline` radius/shadow tokens with concrete radii (`6/8/12/16px`) and reactive `:root`/`.dark` shadows, aligned legacy white dark-mode hover/tab/focus overrides to `#7c73ff` indigo tokens, removed dead `.preview-*`/`.hero-book` CSS, and verified compiled CSS (`CSS_HAS_CYCLE=False`).
+
+---
+
+## 7. Quick Links
+
+- [Production Hardening & Review Fixes](production-hardening/README.md)
+- [Frontend Architecture & Cleanup](frontend/architecture-and-cleanup.md)
+- [RAG & MissT Tutor Docs](rag/README.md) · [AI Notes Docs](ai-notes/README.md)
+- [Quiz Architecture](quiz/architecture.md) · [Flashcards Architecture](flashcards/architecture.md)
+- [Documentation Index](README.md)

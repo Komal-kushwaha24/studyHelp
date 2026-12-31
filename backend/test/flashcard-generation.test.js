@@ -42,7 +42,7 @@ test("flashcard generation config resolves separate token budget, thinkingConfig
   assert.equal(resolveFlashcardContextTokenBudget({ QUIZ_CONTEXT_TOKEN_BUDGET: "1500" }), 4500);
 
   assert.deepEqual(resolveFlashcardThinkingConfig("gemini-3-flash-preview"), {
-    thinkingLevel: "minimal",
+    thinkingLevel: "MINIMAL",
   });
   assert.deepEqual(resolveFlashcardThinkingConfig("gemini-2.5-flash"), {
     thinkingBudget: 0,
@@ -248,13 +248,14 @@ test("generateFlashcardsFromDocument enforces ownership/readiness, maps provenan
   assert.equal(output.flashcards[0].sourcePageStart, 1);
   assert.equal(output.flashcards[1].sourceChunkId, chunks[1].id);
   assert.equal(output.flashcards[1].sourcePageStart, 5);
-  assert.deepEqual(capturedConfig.thinkingConfig, { thinkingLevel: "minimal" });
+  assert.deepEqual(capturedConfig.thinkingConfig, { thinkingLevel: "MINIMAL" });
   assert.equal(capturedConfig.maxOutputTokens, 2560);
   assert.equal(capturedConfig.maxRetries, 1);
   assert.deepEqual(output.telemetry, {
     model: "gemini-3-flash-preview",
     inputTokens: 300,
     outputTokens: 450,
+    thoughtsTokenCount: null,
     totalTokens: 750,
     latencyMs: 150,
     retries: 0,

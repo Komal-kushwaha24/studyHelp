@@ -40,21 +40,19 @@
   --color-destructive: var(--red);
   --color-destructive-bg: var(--red-bg);
 
-  /* Radii & Shadows */
-  --radius-sm: var(--radius-sm);
-  --radius-md: var(--radius-md);
-  --radius-lg: var(--radius-lg);
-  --radius-xl: var(--radius-xl);
-  --radius: var(--radius-md);
-  --shadow-sm: var(--shadow-sm);
+  /* Radii & Shadows (concrete radii avoid self-referencing CSS cycles; shadows live in :root / .dark) */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius: 8px;
   --shadow-md: var(--shadow);
-  --shadow-lg: var(--shadow-lg);
 }
 
 :root {
   --font-geist: 'Geist', Arial, Helvetica, sans-serif;
 
-  /* Original NoteWise / StudyHelp Colour Tokens */
+  /* StudyHelp Colour Tokens */
   --background: #f7f8fc;
   --foreground: #202138;
   --card: #ffffff;
@@ -1078,111 +1076,6 @@
     transform: rotate(4deg);
   }
 
-  .preview-window {
-    position: relative;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    box-shadow: 0 30px 70px rgba(39, 34, 92, 0.16), 0 4px 12px rgba(39, 34, 92, 0.06);
-    overflow: hidden;
-    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.5s ease;
-  }
-
-  .hero-art:hover .preview-window {
-    transform: translateY(-5px) rotate(-0.5deg);
-    box-shadow: 0 38px 80px rgba(39, 34, 92, 0.2);
-  }
-
-  .preview-top {
-    height: 44px;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    padding: 0 14px;
-    gap: 5px;
-  }
-
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #d5d4df;
-  }
-
-  .preview-content {
-    display: flex;
-    min-height: 320px;
-  }
-
-  .preview-sidebar {
-    width: 115px;
-    padding: 17px 12px;
-    background: var(--card);
-    border-right: 1px solid var(--border);
-    font-size: 8px;
-  }
-
-  .preview-sidebar .brand {
-    font-size: 10px;
-  }
-
-  .preview-sidebar .brand-mark {
-    width: 19px;
-    height: 19px;
-    border-radius: 5px;
-  }
-
-  .preview-side-item {
-    padding: 7px 6px;
-    color: var(--subtle);
-    margin-top: 8px;
-    border-radius: 4px;
-  }
-
-  .preview-side-item.active {
-    background: var(--lavender);
-    color: var(--primary);
-  }
-
-  .preview-main {
-    background: var(--background);
-    flex: 1;
-    padding: 19px;
-  }
-
-  .preview-stats {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 7px;
-    margin: 13px 0;
-  }
-
-  .preview-stat {
-    background: var(--card);
-    border: 1px solid var(--border);
-    padding: 10px;
-    border-radius: 9px;
-    box-shadow: 0 3px 10px rgba(39, 34, 92, 0.025);
-  }
-
-  .preview-bars {
-    display: flex;
-    align-items: flex-end;
-    gap: 9px;
-    height: 75px;
-    padding-top: 10px;
-  }
-
-  .preview-bars span {
-    flex: 1;
-    background: #cdd9fa;
-    border-radius: 4px 4px 0 0;
-  }
-
-  .preview-bars span:nth-child(5) {
-    background: var(--primary);
-  }
-
   .floating-note {
     position: absolute;
     bottom: 0;
@@ -1746,97 +1639,97 @@
     flex-wrap: wrap;
   }
 
-  /* Crisp white accents, borders, and hover states in dark mode */
+  /* Indigo accents, borders, and hover states aligned with dark-mode tokens */
   .dark .brand-mark {
-    box-shadow: 0 4px 14px rgba(255, 255, 255, 0.16);
+    box-shadow: 0 4px 14px rgba(124, 115, 255, 0.3);
   }
 
   .dark .button:hover:not(:disabled),
   .dark .sh-btn:hover:not(:disabled) {
     background: var(--primary-hover);
     color: var(--primary-foreground);
-    box-shadow: 0 9px 22px rgba(255, 255, 255, 0.16);
+    box-shadow: 0 9px 22px rgba(124, 115, 255, 0.28);
   }
 
   .dark .button.secondary:hover:not(:disabled),
   .dark .sh-btn--secondary:hover:not(:disabled) {
-    background: #2c2e42;
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.78);
-    box-shadow: 0 4px 14px rgba(255, 255, 255, 0.08);
+    background: #272a40;
+    color: var(--foreground);
+    border-color: var(--border-strong);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
   }
 
   .dark .button.ghost:hover:not(:disabled),
   .dark .sh-btn--ghost:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.11);
-    color: #ffffff;
+    background: var(--primary-soft);
+    color: var(--foreground);
     box-shadow: none;
   }
 
   .dark .sh-btn--outline:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.11);
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.78);
+    background: var(--primary-soft);
+    color: var(--foreground);
+    border-color: var(--primary);
     box-shadow: none;
   }
 
   .dark .icon-button:hover:not(:disabled),
   .dark .kbd-button:hover {
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.78);
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--foreground);
+    border-color: var(--border-strong);
+    background: var(--bg-soft);
   }
 
   .dark .pill:not(.green):not(.yellow):not(.red),
   .dark .sh-badge:not(.sh-badge--success):not(.sh-badge--warning):not(.sh-badge--danger):not(.sh-badge--outline) {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.14);
+    background: var(--primary-soft);
+    color: #c4bfff;
+    border-color: rgba(124, 115, 255, 0.28);
   }
 
   .dark .stat-card:hover,
   .dark .course-card:hover,
   .dark .sh-card--interactive:hover,
   .dark .flashcard:hover {
-    border-color: rgba(255, 255, 255, 0.56);
-    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.14);
+    border-color: rgba(124, 115, 255, 0.55);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(124, 115, 255, 0.2);
   }
 
   .dark .hero-banner {
-    background: linear-gradient(135deg, var(--card), rgba(255, 255, 255, 0.06));
-    border-color: rgba(255, 255, 255, 0.18);
+    background: linear-gradient(135deg, var(--card), rgba(124, 115, 255, 0.1));
+    border-color: rgba(124, 115, 255, 0.24);
   }
 
   .dark .side-link:hover,
   .dark .side-link.active,
   .dark .profile-menu-item:hover {
     color: #ffffff;
-    background: rgba(255, 255, 255, 0.11);
+    background: var(--primary-soft);
   }
 
   .dark .side-profile:hover {
-    background: rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.06);
   }
 
   .dark .sh-tab:hover,
   .dark .course-tabs a:hover {
-    color: #ffffff;
+    color: var(--foreground);
   }
 
   .dark .sh-tab.active,
   .dark .course-tabs a.active {
-    color: #ffffff;
-    border-color: #ffffff;
+    color: #b4aeff;
+    border-color: var(--primary);
   }
 
   .dark .field:hover:not(:disabled),
   .dark .top-search:hover {
-    border-color: rgba(255, 255, 255, 0.45);
+    border-color: var(--border-strong);
   }
 
   .dark .field:focus,
   .dark .top-search:focus-within {
-    border-color: #ffffff;
+    border-color: var(--ring);
   }
 }
 
@@ -2036,9 +1929,6 @@
   .hero-art:before {
     inset: 10px 0 10px 35px;
   }
-  .preview-sidebar {
-    width: 90px;
-  }
   .hero-actions {
     flex-wrap: wrap;
   }
@@ -2087,7 +1977,7 @@
 }
 
 /* =====================================================================
-   Mindgrasp-inspired Course Split-Pane, Welcome Hub, PDF & MissT AI UI
+   Course Split-Pane, Welcome Hub, PDF & MissT Tutor UI
    Strictly reuses StudyHelp CSS tokens for seamless light/dark support.
    ===================================================================== */
 
@@ -2725,7 +2615,7 @@
   gap: 6px;
 }
 
-/* Persistent MissT AI Panel */
+/* Persistent MissT Tutor Panel */
 .misst-panel {
   position: sticky;
   top: calc(var(--topbar-height) + 16px);

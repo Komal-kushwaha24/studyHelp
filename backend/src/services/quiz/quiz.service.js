@@ -1,3 +1,4 @@
+import { createInFlightGuard } from "../ai/helpers.js";
 import { documentRepository } from "../../repositories/document.repository.js";
 import { quizRepository } from "../../repositories/quiz.repository.js";
 import { quizGenerationService } from "./quizGeneration.service.js";
@@ -125,6 +126,7 @@ export function createQuizService({
   generationSvc = quizGenerationService,
   duplicateWindowMs = 5000,
   now = () => Date.now(),
+  inFlightGuard = createInFlightGuard(),
 } = {}) {
   async function generateAndSaveQuiz({
     userId,
@@ -134,65 +136,77 @@ export function createQuizService({
     questionTypes,
     difficulty,
   }) {
-    if (studySessionId) {
-      const session = await quizRepo.findOwnedStudySession({ userId, studySessionId });
-      if (!session) {
-        throw new QuizServiceError("Study session not found.", {
-          code: "STUDY_SESSION_NOT_FOUND",
-          statusCode: 404,
-        });
-      }
-      const linked = await quizRepo.isDocumentInStudySession({
-        studySessionId,
-        documentId,
-      });
-      if (!linked) {
-        throw new QuizServiceError(
-          "Selected document is not linked to this study session.",
-          { code: "DOCUMENT_NOT_IN_SESSION", statusCode: 400 },
-        );
-      }
+    const guardKey = `${userId}:${documentId}:quiz`;
+    if (!inFlightGuard.tryAcquire(guardKey)) {
+      throw new QuizServiceError(
+        "Quiz generation is already in progress for this document. Please wait.",
+        { code: "QUIZ_GENERATION_IN_PROGRESS", statusCode: 409 },
+      );
     }
 
-    const generated = await generationSvc.generateQuizFromDocument({
-      userId,
-      documentId,
-      totalQuestions,
-      questionTypes,
-      difficulty,
-    });
+    try {
+      if (studySessionId) {
+        const session = await quizRepo.findOwnedStudySession({ userId, studySessionId });
+        if (!session) {
+          throw new QuizServiceError("Study session not found.", {
+            code: "STUDY_SESSION_NOT_FOUND",
+            statusCode: 404,
+          });
+        }
+        const linked = await quizRepo.isDocumentInStudySession({
+          studySessionId,
+          documentId,
+        });
+        if (!linked) {
+          throw new QuizServiceError(
+            "Selected document is not linked to this study session.",
+            { code: "DOCUMENT_NOT_IN_SESSION", statusCode: 400 },
+          );
+        }
+      }
 
-    const persisted = await quizRepo.createQuizWithQuestions({
-      userId,
-      documentId,
-      studySessionId: studySessionId ?? null,
-      totalQuestions: generated.totalQuestions,
-      mcqCount: generated.distribution.mcq,
-      trueFalseCount: generated.distribution.true_false,
-      difficulty: generated.difficulty,
-      generationMetadata: {
-        ...generated.telemetry,
-        contextSelection: generated.contextSelection,
-      },
-      questions: generated.questions,
-    });
+      const generated = await generationSvc.generateQuizFromDocument({
+        userId,
+        documentId,
+        totalQuestions,
+        questionTypes,
+        difficulty,
+      });
 
-    return {
-      quizId: persisted.quiz.id,
-      quiz: {
-        id: persisted.quiz.id,
-        documentId: persisted.quiz.documentId,
-        studySessionId: persisted.quiz.studySessionId ?? null,
-        documentTitle: generated.document.title,
-        totalQuestions: persisted.quiz.totalQuestions,
-        mcqCount: persisted.quiz.mcqCount,
-        trueFalseCount: persisted.quiz.trueFalseCount,
-        difficulty: persisted.quiz.difficulty,
-        status: persisted.quiz.status,
-        createdAt: persisted.quiz.createdAt,
-        questions: persisted.questions.map(toPublicQuizQuestion),
-      },
-    };
+      const persisted = await quizRepo.createQuizWithQuestions({
+        userId,
+        documentId,
+        studySessionId: studySessionId ?? null,
+        totalQuestions: generated.totalQuestions,
+        mcqCount: generated.distribution.mcq,
+        trueFalseCount: generated.distribution.true_false,
+        difficulty: generated.difficulty,
+        generationMetadata: {
+          ...generated.telemetry,
+          contextSelection: generated.contextSelection,
+        },
+        questions: generated.questions,
+      });
+
+      return {
+        quizId: persisted.quiz.id,
+        quiz: {
+          id: persisted.quiz.id,
+          documentId: persisted.quiz.documentId,
+          studySessionId: persisted.quiz.studySessionId ?? null,
+          documentTitle: generated.document.title,
+          totalQuestions: persisted.quiz.totalQuestions,
+          mcqCount: persisted.quiz.mcqCount,
+          trueFalseCount: persisted.quiz.trueFalseCount,
+          difficulty: persisted.quiz.difficulty,
+          status: persisted.quiz.status,
+          createdAt: persisted.quiz.createdAt,
+          questions: persisted.questions.map(toPublicQuizQuestion),
+        },
+      };
+    } finally {
+      inFlightGuard.release(guardKey);
+    }
   }
 
   async function getQuizForUser({ userId, quizId }) {

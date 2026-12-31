@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { neutralizeBoundaryTags } from "../ai/helpers.js";
 import { ragConfig } from "../../config/rag.js";
 import { GeminiApiError, geminiProvider } from "../../providers/gemini.provider.js";
 import { notesRepository } from "../../repositories/notes.repository.js";
@@ -20,12 +21,6 @@ export const NOTES_SYSTEM_INSTRUCTION = [
   "Do NOT include page numbers inside chunkIds or invent a pageNumbers field; the backend attaches verified page numbers automatically.",
   "Keep sections focused, complete, concise enough to avoid cutoff, and faithfully aligned with the source order.",
 ].join("\n");
-
-function neutralizeBoundaryTags(text) {
-  return String(text ?? "")
-    .replace(/<\/document_context>/gi, "&lt;/document_context&gt;")
-    .replace(/<document_context>/gi, "&lt;document_context&gt;");
-}
 
 function slugifyKey(raw, fallback) {
   const cleaned = String(raw ?? "")

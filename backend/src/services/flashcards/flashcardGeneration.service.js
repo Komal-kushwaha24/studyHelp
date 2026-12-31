@@ -1,4 +1,8 @@
 import "../../config/env.js";
+import {
+  accumulateTokenUsage,
+  neutralizeBoundaryTags,
+} from "../ai/helpers.js";
 import { geminiProvider } from "../../providers/gemini.provider.js";
 import { documentRepository } from "../../repositories/document.repository.js";
 import { flashcardRepository } from "../../repositories/flashcard.repository.js";
@@ -98,7 +102,7 @@ export function resolveFlashcardThinkingConfig(model) {
     return undefined;
   }
   if (/^gemini-3/i.test(model)) {
-    return { thinkingLevel: "minimal" };
+    return { thinkingLevel: "MINIMAL" };
   }
   if (/^gemini-2\.5/i.test(model)) {
     return { thinkingBudget: 0 };
@@ -117,12 +121,14 @@ export function resolveFlashcardMaxOutputTokens(totalCards) {
   return 6144;
 }
 
+const MAX_FLASHCARD_OUTPUT_TOKENS_CEILING = 16_384;
+
 /**
- * Neutralize closing delimiter tags inside PDF chunk text so untrusted document
- * content cannot escape the `<document_context>` fence.
+ * Neutralize both opening and closing delimiter tags inside PDF chunk text so
+ * untrusted document content cannot escape the `<document_context>` fence.
  */
 function sanitizeChunkText(text) {
-  return String(text ?? "").replace(/<\/document_context>/gi, "&lt;/document_context&gt;");
+  return neutralizeBoundaryTags(text, "document_context");
 }
 
 /**
@@ -278,11 +284,13 @@ export function createFlashcardGenerationService({
     let cumulativeUsage = {
       inputTokens: null,
       outputTokens: null,
+      thoughtsTokenCount: null,
       totalTokens: null,
     };
     let lastModel = null;
     let lastFailure = null;
     let activeContents = basePrompt.contents;
+    let attemptMaxOutputTokens = effectiveMaxOutputTokens;
     const startedAt = now();
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -290,14 +298,41 @@ export function createFlashcardGenerationService({
         systemInstruction: basePrompt.systemInstruction,
         contents: activeContents,
         responseJsonSchema: FLASHCARD_RESPONSE_JSON_SCHEMA,
-        maxOutputTokens: effectiveMaxOutputTokens,
+        maxOutputTokens: attemptMaxOutputTokens,
         timeoutMs: DEFAULT_FLASHCARD_TIMEOUT_MS,
         maxRetries: 1,
         ...(thinkingConfig ? { thinkingConfig } : {}),
       });
 
       lastModel = response.model ?? lastModel;
-      cumulativeUsage = accumulateUsage(cumulativeUsage, response.usageMetadata);
+      cumulativeUsage = accumulateTokenUsage(cumulativeUsage, response.usageMetadata);
+
+      if (response.truncated || response.finishReason === "MAX_TOKENS") {
+        lastFailure = {
+          code: "FLASHCARD_OUTPUT_TRUNCATED",
+          message: "Generated flashcards exceeded the output token limit.",
+          details: ["Gemini stopped with MAX_TOKENS before finishing the flashcard JSON."],
+        };
+        if (attempt + 1 < maxAttempts) {
+          attemptMaxOutputTokens = Math.min(
+            MAX_FLASHCARD_OUTPUT_TOKENS_CEILING,
+            attemptMaxOutputTokens * 2,
+          );
+          activeContents = [
+            ...basePrompt.contents,
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "Your previous response was truncated before completing valid JSON. Return the complete flashcard deck JSON with more concise fronts and backs.",
+                },
+              ],
+            },
+          ];
+          continue;
+        }
+        break;
+      }
 
       let parsed;
       try {
@@ -340,6 +375,7 @@ export function createFlashcardGenerationService({
             model: lastModel,
             inputTokens: cumulativeUsage.inputTokens,
             outputTokens: cumulativeUsage.outputTokens,
+            thoughtsTokenCount: cumulativeUsage.thoughtsTokenCount,
             totalTokens: cumulativeUsage.totalTokens,
             latencyMs: Math.max(0, now() - startedAt),
             retries: attempt,

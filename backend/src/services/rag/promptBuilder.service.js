@@ -1,3 +1,4 @@
+import { neutralizeBoundaryTags } from "../ai/helpers.js";
 import { estimateTokenCount } from "./chunking.service.js";
 
 export const INSUFFICIENT_CONTEXT_PREFIX = "INSUFFICIENT_CONTEXT:";
@@ -21,16 +22,6 @@ export const GROUNDED_SYSTEM_INSTRUCTION = [
   `If the passages do not contain enough evidence to answer the question, begin your response with "${INSUFFICIENT_CONTEXT_PREFIX}" followed by one short polite sentence explaining that the uploaded PDF does not contain sufficient information.`,
   "Keep explanations clear, structured, and easy for a student to understand.",
 ].join("\n");
-
-/**
- * Neutralize literal closing tags inside untrusted PDF chunk text so a crafted
- * document cannot pretend to terminate the `<document_context>` block early.
- */
-function neutralizeBoundaryTags(text) {
-  return String(text ?? "")
-    .replace(/<\/document_context>/gi, "&lt;/document_context&gt;")
-    .replace(/<document_context>/gi, "&lt;document_context&gt;");
-}
 
 /**
  * Format bounded recent conversation turns as separate Gemini `contents`

@@ -1,25 +1,76 @@
 # StudyHelp architecture
 
-## Current setup
+StudyHelp is a full-stack academic learning platform combining custom JWT authentication, private PDF management, document-grounded RAG tutoring (**MissT Tutor**), chapter-wise **AI Notes**, **AI Quizzes**, and **AI Flashcards**.
 
-- `frontend/` contains the React application entry point, marketing/auth UI, protected `/dashboard`, `/documents`, `/misst-ai`, and `/courses/:courseId/*` Study Session routes, in-memory `AuthProvider`, user-scoped `DocumentsProvider` synced with `/api/documents`, user-scoped `StudySessionsProvider` synced with `/api/study-sessions`, split-pane `Original Document` | `AI Notes` + `MissT Tutor` UI, and Vite `/api` development proxy.
-- `backend/` contains the Express server, authentication routes (`/api/auth/*`), document upload/management/rename/signed-URL routes (`/api/documents/*`), PostgreSQL-backed study session routes (`/api/study-sessions/*`), PostgreSQL pool (`backend/src/config/database.js`), Supabase Storage client (`backend/src/config/supabase.js`), and Multer PDF upload middleware (`backend/src/middleware/upload.js`).
-- The frontend and backend are separate npm projects with independent dependencies.
-- CORS allows the Vite development origin with `credentials: true` by default. The backend port and allowed origin can be configured through environment variables.
+## High-level system architecture
 
-## Feature Documentation
+```mermaid
+flowchart TB
+    subgraph Client["Frontend (frontend/ — React 19 + Vite 7)"]
+        SPA["Route-split SPA\nAuthProvider + DocumentsProvider\nStudySessionsProvider + AppStateProvider"]
+    end
 
-- Authentication: [Authentication Docs](authentication/README.md)
-- PDF Management: [PDF Management Docs](pdf-management/README.md)
-- Study Sessions: [Study Sessions API & PostgreSQL Integration](study-sessions/01-study-sessions-api.md)
+    subgraph Server["Backend (backend/ — Node.js + Express 5)"]
+        MW["Middleware\ncors · rateLimit · authenticate · validate · upload · errorHandler"]
+        CTRL["Controllers\nauth · document · studySession · ragIngestion · tutor · notes · quiz · flashcard"]
+        SVC["Services\nai/helpers.js · rag/* · quiz/* · flashcards/*"]
+        REPO["Repositories\nParameterized SQL (pg pool + withTransaction)"]
+        PROV["Providers\ngemini.provider.js · supabase.js · mailer.js"]
+    end
 
-## Planned integrations
+    subgraph Infra["External Infrastructure"]
+        PG["Supabase PostgreSQL\n+ pgvector (TLS verified)"]
+        ST["Supabase Storage\n(private study-materials bucket)"]
+        GEM["Google Gemini API\n(Embeddings + Generation)"]
+        SMTP["SMTP Provider\n(Password reset links)"]
+    end
 
-Supabase PostgreSQL, pgvector, Supabase Storage, and Google Gemini are part of the planned technology stack. Direct PostgreSQL connectivity (`pg`), custom authentication, PostgreSQL-backed study sessions (`/api/study-sessions`), and PDF upload/listing/deletion/signed retrieval (`/api/documents`) with Supabase Storage are implemented; PDF text extraction, pgvector chunking/embeddings, and Gemini API calls have not been implemented yet.
+    SPA -->|"/api/* (same-origin proxy + HttpOnly cookie)"| MW
+    MW --> CTRL --> SVC
+    SVC --> REPO --> PG
+    SVC --> PROV
+    PROV --> GEM
+    CTRL --> ST
+    CTRL --> SMTP
+```
 
-The intended high-level direction is for the browser application to call the backend API, with the backend responsible for private service credentials and future integrations.
+## Key architectural principles
 
-## Troubleshooting & Interview Prep
+1. **Backend-as-trust-boundary:** React never talks to PostgreSQL, Supabase Storage admin APIs, SMTP, or Gemini directly. All secrets (`DATABASE_URL`, `JWT_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `SMTP_PASS`) stay inside `backend/`.
+2. **Defense-in-depth ownership isolation:** Every table enables Row Level Security (RLS) with default-deny (no public PostgREST policies), every Express query filters strictly by `req.user.id`, and child tables enforce composite foreign keys (`(user_id, id)`).
+3. **Separated AI layers:** Prompt building, untrusted boundary-tag escaping (`neutralizeBoundaryTags`), token accounting (`accumulateTokenUsage`), concurrency guards (`createInFlightGuard`), and Gemini SDK calls (`gemini.provider.js`) are isolated from controllers and repositories.
+4. **Canonical Gemini contract:** Both `generateGroundedAnswer()` and `generateStructuredJson()` execute through a shared `executeContentGeneration()` helper with per-attempt `AbortSignal.timeout()`, uppercase `ThinkingLevel` normalization, policy-block rejection (`BLOCKED_FINISH_REASONS`), explicit `MAX_TOKENS` detection (`truncated`), and normalized `usageMetadata`.
+5. **Single-origin cookie strategy:** The frontend uses relative `/api/...` paths. Locally, Vite proxies `/api` to `http://127.0.0.1:3000` (explicit IPv4 avoids Windows `localhost` reset hiccups); in production, same-origin rewrites keep `SameSite=Lax` `HttpOnly` refresh cookies working seamlessly.
 
-- Technical issues, root causes, and resolutions: [Central Troubleshooting Documentation](troubleshooting.md)
-- Project-wide concept and scenario interview guide: [General Interview Preparation Guide](interview-preparation.md)
+## Module & route map
+
+| Prefix | Router | Responsibility |
+| --- | --- | --- |
+| `/api/health` | `server.js` | Express + PostgreSQL readiness check (`SET LOCAL statement_timeout`, destroys hung socket) |
+| `/api/auth` | `auth.routes.js` | Register, login, refresh rotation, logout, `GET`/`PATCH /me`, forgot/reset password, delete account |
+| `/api/documents` | `document.routes.js` | PDF upload/list/rename/delete/signed streaming, RAG ingestion triggers (`/process`, `/retry`, `/reprocess`), AI Notes (`/notes`), quiz history |
+| `/api/study-sessions` | `studySession.routes.js` | Persistent sessions, PDF linking, idempotent `client_request_id` creation, orphan PDF cleanup, dashboard stats |
+| `/api/tutor` | `tutor.routes.js` | Document-grounded MissT Tutor conversations, RAG retrieval, citations |
+| `/api/quizzes` | `quiz.routes.js` | Grounded quiz generation, attempt scoring, duplicate-attempt guard, result review |
+| `/api/flashcards` | `flashcard.routes.js` | Grounded deck generation, card/deck CRUD |
+
+## Current boundaries (not yet implemented)
+
+- **Quiz & Flashcards source staleness:** `source_ingestion_id` tracking is live on `document_notes`, planned for `quizzes` and `flashcard_decks` ([blueprint](production-hardening/README.md#5-remaining-p0-source-staleness-blueprint)).
+- **AI Summary (`SummaryTab`):** UI placeholder ready; backend `document_summaries` table/API pending.
+- **Persistent AI cost metering:** `ai_usage_logs` and daily/monthly spend caps pending (rate limits are currently in-memory per process).
+- **Distributed workers / queues:** Single-instance Node.js process handles ingestion leases and in-flight locks; Redis/BullMQ is intentionally deferred until horizontal scaling requires it.
+- **Paste Text backend persistence:** Currently stored in browser `localStorage` only.
+
+## Related documentation
+
+- [Documentation Index](README.md)
+- [Authentication Docs](authentication/README.md)
+- [PDF Management Docs](pdf-management/README.md)
+- [Study Sessions API](study-sessions/01-study-sessions-api.md)
+- [RAG & MissT Tutor Docs](rag/README.md)
+- [AI Notes Docs](ai-notes/README.md)
+- [Quiz Architecture](quiz/architecture.md) · [Flashcards Architecture](flashcards/architecture.md)
+- [Frontend Architecture & Cleanup](frontend/architecture-and-cleanup.md)
+- [Production Hardening & Review Fixes](production-hardening/README.md)
+- [Testing Phase](testingPhase.md) · [Troubleshooting](troubleshooting.md) · [Interview Preparation](interview-preparation.md)

@@ -53,6 +53,7 @@ export function createRegisterController({
       if (existingUsers.length > 0) {
         const duplicateError = new Error("Email is already registered.");
         duplicateError.code = "23505";
+        duplicateError.constraint = "users_email_unique_idx";
         throw duplicateError;
       }
 

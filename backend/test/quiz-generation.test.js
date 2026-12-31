@@ -131,7 +131,11 @@ test("geminiProvider.generateStructuredJson sends JSON mode schema and captures 
   assert.deepEqual(res.usageMetadata, {
     inputTokens: 250,
     outputTokens: 410,
+    thoughtsTokenCount: null,
     totalTokens: 660,
+    promptTokenCount: 250,
+    candidatesTokenCount: 410,
+    totalTokenCount: 660,
   });
 
   // Never invent token counts when usageMetadata is missing
@@ -220,6 +224,7 @@ test("createQuizGenerationService generates questions from controlled test chunk
     model: "gemini-3-flash-preview",
     inputTokens: 320,
     outputTokens: 540,
+    thoughtsTokenCount: null,
     totalTokens: 860,
     latencyMs: 125,
     retries: 0,
@@ -259,13 +264,13 @@ test("createQuizGenerationService rejects empty chunks and malformed JSON cleanl
 
 test("resolveQuizThinkingConfig minimizes thinking overhead on Gemini 3 and 2.5 models", () => {
   assert.deepEqual(resolveQuizThinkingConfig("gemini-3-flash-preview", "easy"), {
-    thinkingLevel: "minimal",
+    thinkingLevel: "MINIMAL",
   });
   assert.deepEqual(resolveQuizThinkingConfig("gemini-3-flash-preview", "medium"), {
-    thinkingLevel: "minimal",
+    thinkingLevel: "MINIMAL",
   });
   assert.deepEqual(resolveQuizThinkingConfig("gemini-3-flash-preview", "hard"), {
-    thinkingLevel: "low",
+    thinkingLevel: "LOW",
   });
   assert.deepEqual(resolveQuizThinkingConfig("gemini-2.5-flash", "medium"), {
     thinkingBudget: 0,

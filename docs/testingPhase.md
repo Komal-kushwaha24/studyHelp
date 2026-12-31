@@ -140,3 +140,9 @@ Reused existing `createRateLimiter` middleware in [auth.routes.js](../backend/sr
 
 Run the additive migration in the Supabase SQL Editor before using `clientRequestId` against the live database:
 - [20261231150000_add_study_session_client_request_id.sql](../supabase/migrations/20261231150000_add_study_session_client_request_id.sql)
+
+---
+
+## 8. Follow-up Production Hardening
+
+Later hardening fixes — `SET LOCAL statement_timeout` + `client.release(true)` in `/api/health`, unified Gemini response contract + per-attempt `AbortSignal`, `PATCH /api/auth/me` rate limiting, `23505`/`503` + `EAI_AGAIN` error mapping, concurrency guards, `<document_context/>` sanitization, prose-safe `pg.` footer cleaning, lockfile CVE patches, and frontend cleanup — are documented in [Production Hardening & Review Fixes](production-hardening/README.md) and [Frontend Architecture & Cleanup](frontend/architecture-and-cleanup.md).

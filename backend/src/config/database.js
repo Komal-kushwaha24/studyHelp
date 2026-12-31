@@ -72,6 +72,20 @@ export function getPostgresPool(activePool = pool) {
  * @returns {Promise<unknown[]>} Query result rows.
  * @throws {Error} A credential-safe database error.
  */
+export const DEFAULT_HEALTH_CHECK_TIMEOUT_MS = 5_000;
+
+function attachSafePgMetadata(safeError, rawError) {
+  if (typeof rawError?.code === "string") {
+    safeError.code = rawError.code;
+  }
+  if (
+    typeof rawError?.constraint === "string" &&
+    /^[a-zA-Z0-9_]+$/.test(rawError.constraint)
+  ) {
+    safeError.constraint = rawError.constraint;
+  }
+}
+
 export async function query(text, params = [], activePool) {
   try {
     const poolToUse = activePool ?? getPostgresPool();
@@ -80,11 +94,10 @@ export async function query(text, params = [], activePool) {
   } catch (error) {
     const safeError = new Error("Database query failed.");
 
-    // Preserve only the PostgreSQL/driver code needed for safe error mapping.
-    // Raw database messages, SQL text, and credentials are never forwarded.
-    if (typeof error?.code === "string") {
-      safeError.code = error.code;
-    }
+    // Preserve only the PostgreSQL/driver code and safe constraint identifier
+    // needed for accurate error mapping. Raw messages, SQL text, and credentials
+    // are never forwarded.
+    attachSafePgMetadata(safeError, error);
 
     throw safeError;
   }
@@ -126,9 +139,7 @@ export async function withTransaction(callback, activePool) {
         return result.rows;
       } catch (error) {
         const safeError = new Error("Database query failed.");
-        if (typeof error?.code === "string") {
-          safeError.code = error.code;
-        }
+        attachSafePgMetadata(safeError, error);
         throw safeError;
       }
     };
@@ -164,14 +175,97 @@ export async function withTransaction(callback, activePool) {
  * @returns {Promise<{connected: true}>} Safe health-check result.
  * @throws {Error} If no pool is configured or PostgreSQL cannot answer.
  */
-export async function checkDatabaseHealth(activePool) {
+export async function checkDatabaseHealth(
+  activePool,
+  timeoutMs = DEFAULT_HEALTH_CHECK_TIMEOUT_MS,
+) {
   const poolToUse = activePool ?? getPostgresPool();
+  const safeTimeoutMs = Math.max(100, Math.floor(Number(timeoutMs) || DEFAULT_HEALTH_CHECK_TIMEOUT_MS));
+  let timeoutId = null;
 
+  const withTimer = (promise, onTimeout) => {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        onTimeout?.();
+        reject(new Error("Database health check timed out."));
+      }, safeTimeoutMs);
+      if (typeof timeoutId.unref === "function") {
+        timeoutId.unref();
+      }
+    });
+    return Promise.race([promise, timeoutPromise]);
+  };
+
+  // Real pg.Pool (or transactional mocks): enforce server-side statement_timeout
+  // AND destroy the socket on client-side timeout (`client.release(true)`) so
+  // an abandoned query can never continue occupying a pool connection.
+  if (typeof poolToUse.connect === "function") {
+    let client = null;
+    let timedOut = false;
+    let destroyClient = false;
+    try {
+      client = await withTimer(poolToUse.connect(), () => {
+        timedOut = true;
+      });
+      if (timedOut) {
+        destroyClient = true;
+        throw new Error("Database health check timed out.");
+      }
+
+      const result = await withTimer(
+        (async () => {
+          await client.query("BEGIN");
+          await client.query(`SET LOCAL statement_timeout = ${safeTimeoutMs}`);
+          const res = await client.query("SELECT 1 AS connected");
+          await client.query("COMMIT");
+          return res;
+        })(),
+        () => {
+          timedOut = true;
+          destroyClient = true;
+          // Release immediately with destroy=true so the stalled TCP socket is
+          // closed and never returned to the pool.
+          client?.release(true);
+          client = null;
+        },
+      );
+
+      if (
+        result &&
+        Array.isArray(result.rows) &&
+        result.rows.length === 1 &&
+        result.rows[0].connected === 1
+      ) {
+        return { connected: true };
+      }
+
+      throw new Error("Unexpected health-check response.");
+    } catch {
+      if (client && !timedOut) {
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          destroyClient = true;
+        }
+      }
+      throw new Error("Database health check failed.");
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      if (client) {
+        client.release(destroyClient);
+      }
+    }
+  }
+
+  // Lightweight query-only fake pools used in unit tests.
   try {
-    const result =
+    const result = await withTimer(
       typeof poolToUse.query === "function"
-        ? await poolToUse.query("SELECT 1 AS connected")
-        : null;
+        ? poolToUse.query("SELECT 1 AS connected")
+        : Promise.resolve(null),
+    );
 
     if (
       result &&
@@ -185,6 +279,10 @@ export async function checkDatabaseHealth(activePool) {
     throw new Error("Unexpected health-check response.");
   } catch {
     throw new Error("Database health check failed.");
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 }
 

@@ -60,6 +60,13 @@ const deleteAccountLimiter = createRateLimiter({
   keyGenerator: (req) => req.user?.id || req.ip || "unknown",
 });
 
+const updateProfileLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MINUTES_MS,
+  maxRequests: 20,
+  message: "Too many profile update requests. Please try again later.",
+  keyGenerator: (req) => req.user?.id || req.ip || "unknown",
+});
+
 // Public credential endpoints validate and normalize request bodies with Zod.
 router.post(
   "/register",
@@ -100,6 +107,7 @@ router.get("/me", authenticate, getMe);
 router.patch(
   "/me",
   authenticate,
+  updateProfileLimiter,
   validateRequest(updateProfileSchema),
   updateMe,
 );

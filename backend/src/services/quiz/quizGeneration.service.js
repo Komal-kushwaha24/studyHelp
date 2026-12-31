@@ -1,3 +1,4 @@
+import { accumulateTokenUsage } from "../ai/helpers.js";
 import { geminiProvider } from "../../providers/gemini.provider.js";
 import { documentRepository } from "../../repositories/document.repository.js";
 import { quizRepository } from "../../repositories/quiz.repository.js";
@@ -25,7 +26,7 @@ export function resolveQuizThinkingConfig(model, difficulty = DEFAULT_QUIZ_DIFFI
     return undefined;
   }
   if (/^gemini-3/i.test(model)) {
-    return { thinkingLevel: difficulty === "hard" ? "low" : "minimal" };
+    return { thinkingLevel: difficulty === "hard" ? "LOW" : "MINIMAL" };
   }
   if (/^gemini-2\.5/i.test(model)) {
     return { thinkingBudget: difficulty === "hard" ? 512 : 0 };
@@ -53,26 +54,7 @@ export class QuizGenerationError extends Error {
   }
 }
 
-/**
- * Sum nullable SDK token counters across attempts without ever fabricating counts
- * when the provider did not return usage metadata.
- */
-function accumulateUsage(current, nextUsage) {
-  if (!nextUsage) return current;
-
-  const addNullable = (a, b) => {
-    if (typeof b === "number" && Number.isFinite(b)) {
-      return (typeof a === "number" ? a : 0) + b;
-    }
-    return a;
-  };
-
-  return {
-    inputTokens: addNullable(current.inputTokens, nextUsage.inputTokens),
-    outputTokens: addNullable(current.outputTokens, nextUsage.outputTokens),
-    totalTokens: addNullable(current.totalTokens, nextUsage.totalTokens),
-  };
-}
+const MAX_QUIZ_OUTPUT_TOKENS_CEILING = 16_384;
 
 /**
  * Create the Gemini quiz question generation service with strict Zod validation
@@ -141,11 +123,13 @@ export function createQuizGenerationService({
     let cumulativeUsage = {
       inputTokens: null,
       outputTokens: null,
+      thoughtsTokenCount: null,
       totalTokens: null,
     };
     let lastModel = null;
     let lastFailure = null;
     let activeContents = basePrompt.contents;
+    let attemptMaxOutputTokens = maxOutputTokens;
     const startedAt = now();
 
     const thinkingConfig = resolveQuizThinkingConfig(gemini?.llmModel, difficulty);
@@ -155,14 +139,41 @@ export function createQuizGenerationService({
         systemInstruction: basePrompt.systemInstruction,
         contents: activeContents,
         responseJsonSchema: QUIZ_RESPONSE_JSON_SCHEMA,
-        maxOutputTokens,
+        maxOutputTokens: attemptMaxOutputTokens,
         timeoutMs: DEFAULT_QUIZ_GENERATION_TIMEOUT_MS,
         maxRetries: 1,
         ...(thinkingConfig ? { thinkingConfig } : {}),
       });
 
       lastModel = response.model ?? lastModel;
-      cumulativeUsage = accumulateUsage(cumulativeUsage, response.usageMetadata);
+      cumulativeUsage = accumulateTokenUsage(cumulativeUsage, response.usageMetadata);
+
+      if (response.truncated || response.finishReason === "MAX_TOKENS") {
+        lastFailure = {
+          code: "QUIZ_OUTPUT_TRUNCATED",
+          message: "Generated quiz exceeded the output token limit.",
+          details: ["Gemini stopped with MAX_TOKENS before finishing the quiz JSON."],
+        };
+        if (attempt + 1 < maxAttempts) {
+          attemptMaxOutputTokens = Math.min(
+            MAX_QUIZ_OUTPUT_TOKENS_CEILING,
+            attemptMaxOutputTokens * 2,
+          );
+          activeContents = [
+            ...basePrompt.contents,
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "Your previous response was truncated before completing valid JSON. Return the complete quiz JSON with more concise stems, options, and explanations.",
+                },
+              ],
+            },
+          ];
+          continue;
+        }
+        break;
+      }
 
       let parsed;
       try {
@@ -205,6 +216,7 @@ export function createQuizGenerationService({
             model: lastModel,
             inputTokens: cumulativeUsage.inputTokens,
             outputTokens: cumulativeUsage.outputTokens,
+            thoughtsTokenCount: cumulativeUsage.thoughtsTokenCount,
             totalTokens: cumulativeUsage.totalTokens,
             latencyMs: Math.max(0, now() - startedAt),
             retries: attempt,

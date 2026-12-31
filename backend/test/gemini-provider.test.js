@@ -398,7 +398,8 @@ test("generateStructuredJson forwards thinkingConfig and bounds transient retrie
     (err) => err instanceof GeminiApiError && err.code === "GEMINI_TIMEOUT",
   );
 
-  // maxRetries = 1 means initial call + 1 retry = 2 attempts instead of 4
+  // maxRetries = 1 means initial call + 1 retry = 2 attempts instead of 4;
+  // thinkingLevel is normalized to uppercase to match @google/genai ThinkingLevel enum.
   assert.equal(attempts, 2);
-  assert.deepEqual(capturedConfig.thinkingConfig, { thinkingLevel: "minimal" });
+  assert.deepEqual(capturedConfig.thinkingConfig, { thinkingLevel: "MINIMAL" });
 });

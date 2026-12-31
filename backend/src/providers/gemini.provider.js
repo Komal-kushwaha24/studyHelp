@@ -392,21 +392,25 @@ export function createGeminiProvider({
   }
 
   /**
-   * Generate a grounded answer via Gemini with explicit `systemInstruction`
-   * separation, conservative temperature, request timeout, and zero tools
-   * (blast-radius containment: the model has no DB, secret, or network access).
-   * Always returns `finishReason`, `truncated`, and `usageMetadata` so callers
-   * never silently treat `MAX_TOKENS` output as a complete answer.
+   * Shared execution helper enforcing the canonical Gemini response contract:
+   * `{ text, model, finishReason, truncated, usageMetadata }`.
+   * Creates a fresh `AbortSignal.timeout()` inside every retry attempt so
+   * retries never inherit an already-aborted signal.
    */
-  async function generateGroundedAnswer({
+  async function executeContentGeneration({
+    operationLabel,
     systemInstruction,
     contents,
     model = llmModel,
     temperature = 0.2,
     maxOutputTokens = 4096,
-    thinkingLevel = null,
+    thinkingConfig = undefined,
     responseMimeType = null,
+    responseJsonSchema = undefined,
     timeoutMs = embeddingTimeoutMs,
+    maxRetries = embeddingMaxRetries,
+    emptyMessage = "Gemini returned an empty response.",
+    includeLegacyUsageAliases = false,
   }) {
     if (typeof systemInstruction !== "string" || systemInstruction.trim() === "") {
       throw new TypeError("systemInstruction must be a non-empty string.");
@@ -415,26 +419,43 @@ export function createGeminiProvider({
       throw new TypeError("contents must be a non-empty array.");
     }
 
-    const requestConfig = {
-      systemInstruction,
-      temperature,
-      maxOutputTokens,
-      abortSignal: AbortSignal.timeout(timeoutMs),
-    };
-    if (typeof thinkingLevel === "string" && thinkingLevel.trim() !== "") {
-      requestConfig.thinkingConfig = { thinkingLevel: thinkingLevel.trim().toUpperCase() };
-    }
-    if (typeof responseMimeType === "string" && responseMimeType.trim() !== "") {
-      requestConfig.responseMimeType = responseMimeType.trim();
-    }
+    const normalizedThinkingConfig =
+      thinkingConfig && typeof thinkingConfig === "object"
+        ? {
+            ...thinkingConfig,
+            ...(typeof thinkingConfig.thinkingLevel === "string" &&
+            thinkingConfig.thinkingLevel.trim() !== ""
+              ? { thinkingLevel: thinkingConfig.thinkingLevel.trim().toUpperCase() }
+              : {}),
+          }
+        : undefined;
 
     const client = getClient();
-    const response = await withRetry("Gemini answer generation request", () =>
-      client.models.generateContent({
-        model,
-        contents,
-        config: requestConfig,
-      }),
+    const response = await withRetry(
+      operationLabel,
+      () => {
+        const requestConfig = {
+          systemInstruction,
+          temperature,
+          maxOutputTokens,
+          abortSignal: AbortSignal.timeout(timeoutMs),
+        };
+        if (normalizedThinkingConfig) {
+          requestConfig.thinkingConfig = normalizedThinkingConfig;
+        }
+        if (typeof responseMimeType === "string" && responseMimeType.trim() !== "") {
+          requestConfig.responseMimeType = responseMimeType.trim();
+        }
+        if (responseJsonSchema) {
+          requestConfig.responseJsonSchema = responseJsonSchema;
+        }
+        return client.models.generateContent({
+          model,
+          contents,
+          config: requestConfig,
+        });
+      },
+      maxRetries,
     );
 
     const candidate = response?.candidates?.[0] ?? null;
@@ -442,7 +463,7 @@ export function createGeminiProvider({
       typeof candidate?.finishReason === "string" && candidate.finishReason.trim() !== ""
         ? candidate.finishReason.trim()
         : null;
-    const usageMetadata = normalizeUsageMetadata(response?.usageMetadata);
+    const normalizedUsage = normalizeUsageMetadata(response?.usageMetadata);
 
     if (finishReason && BLOCKED_FINISH_REASONS.has(finishReason)) {
       throw new GeminiApiError(
@@ -457,12 +478,26 @@ export function createGeminiProvider({
 
     const text = typeof response?.text === "string" ? response.text.trim() : "";
     if (!text) {
-      throw new GeminiApiError("Gemini returned an empty response.", {
+      throw new GeminiApiError(emptyMessage, {
         code: "GEMINI_EMPTY_RESPONSE",
         statusCode: 502,
         retryable: false,
       });
     }
+
+    const usageMetadata = normalizedUsage
+      ? includeLegacyUsageAliases
+        ? {
+            inputTokens: normalizedUsage.promptTokenCount,
+            outputTokens: normalizedUsage.candidatesTokenCount,
+            thoughtsTokenCount: normalizedUsage.thoughtsTokenCount,
+            totalTokens: normalizedUsage.totalTokenCount,
+            promptTokenCount: normalizedUsage.promptTokenCount,
+            candidatesTokenCount: normalizedUsage.candidatesTokenCount,
+            totalTokenCount: normalizedUsage.totalTokenCount,
+          }
+        : normalizedUsage
+      : null;
 
     return {
       text,
@@ -474,9 +509,46 @@ export function createGeminiProvider({
   }
 
   /**
+   * Generate a grounded answer via Gemini with explicit `systemInstruction`
+   * separation, conservative temperature, per-attempt timeout, and zero tools.
+   */
+  async function generateGroundedAnswer({
+    systemInstruction,
+    contents,
+    model = llmModel,
+    temperature = 0.2,
+    maxOutputTokens = 4096,
+    thinkingLevel = null,
+    responseMimeType = null,
+    timeoutMs = embeddingTimeoutMs,
+    maxRetries = embeddingMaxRetries,
+  }) {
+    const thinkingConfig =
+      typeof thinkingLevel === "string" && thinkingLevel.trim() !== ""
+        ? { thinkingLevel: thinkingLevel.trim().toUpperCase() }
+        : undefined;
+
+    return executeContentGeneration({
+      operationLabel: "Gemini answer generation request",
+      systemInstruction,
+      contents,
+      model,
+      temperature,
+      maxOutputTokens,
+      thinkingConfig,
+      responseMimeType,
+      timeoutMs,
+      maxRetries,
+      emptyMessage: "Gemini returned an empty response.",
+      includeLegacyUsageAliases: false,
+    });
+  }
+
+  /**
    * Generate a structured JSON payload via Gemini using native JSON mode
    * (`responseMimeType: "application/json"`) and optional `responseJsonSchema`.
-   * Captures SDK `usageMetadata` when returned without inventing counts.
+   * Preserves legacy `inputTokens`/`outputTokens`/`totalTokens` aliases alongside
+   * the canonical SDK usage fields for backward compatibility.
    */
   async function generateStructuredJson({
     systemInstruction,
@@ -489,69 +561,21 @@ export function createGeminiProvider({
     maxRetries = 1,
     thinkingConfig,
   }) {
-    if (typeof systemInstruction !== "string" || systemInstruction.trim() === "") {
-      throw new TypeError("systemInstruction must be a non-empty string.");
-    }
-    if (!Array.isArray(contents) || contents.length === 0) {
-      throw new TypeError("contents must be a non-empty array.");
-    }
-
-    const client = getClient();
-    const response = await withRetry(
-      "Gemini structured JSON generation request",
-      () =>
-        client.models.generateContent({
-          model,
-          contents,
-          config: {
-            systemInstruction,
-            temperature,
-            maxOutputTokens,
-            responseMimeType: "application/json",
-            ...(responseJsonSchema ? { responseJsonSchema } : {}),
-            ...(thinkingConfig ? { thinkingConfig } : {}),
-            abortSignal: AbortSignal.timeout(timeoutMs),
-          },
-        }),
-      maxRetries,
-    );
-
-    const text = typeof response?.text === "string" ? response.text.trim() : "";
-    if (!text) {
-      throw new GeminiApiError("Gemini returned an empty structured response.", {
-        code: "GEMINI_EMPTY_RESPONSE",
-        statusCode: 502,
-        retryable: false,
-      });
-    }
-
-    const rawUsage = response?.usageMetadata;
-    const usageMetadata =
-      rawUsage && typeof rawUsage === "object"
-        ? {
-            inputTokens:
-              typeof rawUsage.promptTokenCount === "number" &&
-              Number.isFinite(rawUsage.promptTokenCount)
-                ? rawUsage.promptTokenCount
-                : null,
-            outputTokens:
-              typeof rawUsage.candidatesTokenCount === "number" &&
-              Number.isFinite(rawUsage.candidatesTokenCount)
-                ? rawUsage.candidatesTokenCount
-                : null,
-            totalTokens:
-              typeof rawUsage.totalTokenCount === "number" &&
-              Number.isFinite(rawUsage.totalTokenCount)
-                ? rawUsage.totalTokenCount
-                : null,
-          }
-        : null;
-
-    return {
-      text,
+    return executeContentGeneration({
+      operationLabel: "Gemini structured JSON generation request",
+      systemInstruction,
+      contents,
       model,
-      usageMetadata,
-    };
+      temperature,
+      maxOutputTokens,
+      thinkingConfig,
+      responseMimeType: "application/json",
+      responseJsonSchema,
+      timeoutMs,
+      maxRetries,
+      emptyMessage: "Gemini returned an empty structured response.",
+      includeLegacyUsageAliases: true,
+    });
   }
 
   return {

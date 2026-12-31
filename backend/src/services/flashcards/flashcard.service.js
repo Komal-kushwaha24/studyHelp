@@ -1,3 +1,4 @@
+import { createInFlightGuard } from "../ai/helpers.js";
 import { flashcardRepository } from "../../repositories/flashcard.repository.js";
 import { flashcardGenerationService } from "./flashcardGeneration.service.js";
 
@@ -17,6 +18,7 @@ export class FlashcardServiceError extends Error {
 export function createFlashcardService({
   flashcardRepo = flashcardRepository,
   generationSvc = flashcardGenerationService,
+  inFlightGuard = createInFlightGuard(),
 } = {}) {
   async function generateAndSaveDeck({
     userId,
@@ -24,51 +26,63 @@ export function createFlashcardService({
     studySessionId = null,
     totalCards,
   }) {
-    if (studySessionId) {
-      const session = await flashcardRepo.findOwnedStudySession({
-        userId,
-        studySessionId,
-      });
-      if (!session) {
-        throw new FlashcardServiceError("Study session not found.", {
-          code: "STUDY_SESSION_NOT_FOUND",
-          statusCode: 404,
-        });
-      }
-      const linked = await flashcardRepo.isDocumentInStudySession({
-        studySessionId,
-        documentId,
-      });
-      if (!linked) {
-        throw new FlashcardServiceError(
-          "Selected document is not linked to this study session.",
-          { code: "DOCUMENT_NOT_IN_SESSION", statusCode: 400 },
-        );
-      }
+    const guardKey = `${userId}:${documentId}:flashcards`;
+    if (!inFlightGuard.tryAcquire(guardKey)) {
+      throw new FlashcardServiceError(
+        "Flashcard generation is already in progress for this document. Please wait.",
+        { code: "FLASHCARD_GENERATION_IN_PROGRESS", statusCode: 409 },
+      );
     }
 
-    const generated = await generationSvc.generateFlashcardsFromDocument({
-      userId,
-      documentId,
-      totalCards,
-    });
+    try {
+      if (studySessionId) {
+        const session = await flashcardRepo.findOwnedStudySession({
+          userId,
+          studySessionId,
+        });
+        if (!session) {
+          throw new FlashcardServiceError("Study session not found.", {
+            code: "STUDY_SESSION_NOT_FOUND",
+            statusCode: 404,
+          });
+        }
+        const linked = await flashcardRepo.isDocumentInStudySession({
+          studySessionId,
+          documentId,
+        });
+        if (!linked) {
+          throw new FlashcardServiceError(
+            "Selected document is not linked to this study session.",
+            { code: "DOCUMENT_NOT_IN_SESSION", statusCode: 400 },
+          );
+        }
+      }
 
-    const persisted = await flashcardRepo.createDeckWithCards({
-      userId,
-      documentId,
-      studySessionId: studySessionId ?? null,
-      title: generated.title,
-      flashcards: generated.flashcards,
-    });
+      const generated = await generationSvc.generateFlashcardsFromDocument({
+        userId,
+        documentId,
+        totalCards,
+      });
 
-    return {
-      deckId: persisted.deck.id,
-      deck: {
-        ...persisted.deck,
-        documentTitle: generated.document.title,
-      },
-      flashcards: persisted.flashcards,
-    };
+      const persisted = await flashcardRepo.createDeckWithCards({
+        userId,
+        documentId,
+        studySessionId: studySessionId ?? null,
+        title: generated.title,
+        flashcards: generated.flashcards,
+      });
+
+      return {
+        deckId: persisted.deck.id,
+        deck: {
+          ...persisted.deck,
+          documentTitle: generated.document.title,
+        },
+        flashcards: persisted.flashcards,
+      };
+    } finally {
+      inFlightGuard.release(guardKey);
+    }
   }
 
   async function listUserDecks({ userId, studySessionId = null }) {

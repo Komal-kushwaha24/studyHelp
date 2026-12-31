@@ -26,14 +26,28 @@ const HYPHEN_LINE_WRAP_REGEX = /([A-Za-z])-\n([a-z])/g;
  * matching so `"CS301 Notes | Page 1"` and `"CS301 Notes | Page 2"` match,
  * without collapsing real numbered headings like `"Theorem 1"` / `"Theorem 2"`.
  */
+function looksLikeProseWithPageRef(normalizedLine) {
+  // Do not collapse repeated academic cross-references such as
+  // "See pg. 1 of 40 for the full proof of correctness." into a shared footer.
+  const hasChromeSeparator = /[|–—]/.test(normalizedLine);
+  if (hasChromeSeparator) return false;
+  const startsAsSentence = /^(see|refer|compare|note|for|as shown|shown on|found on|cf\.)\b/i.test(
+    normalizedLine,
+  );
+  const endsWithSentencePeriod = /\.\s*$/.test(normalizedLine);
+  return startsAsSentence || (normalizedLine.length > 35 && endsWithSentencePeriod);
+}
+
 function toChromeFingerprint(line) {
-  return line
-    .trim()
-    .toLowerCase()
+  const normalized = line.trim().toLowerCase().replace(/\s+/g, " ");
+  if (looksLikeProseWithPageRef(normalized)) {
+    return normalized;
+  }
+  return normalized
     .replace(/\bpage\s+\d+(\s*(of|\/)\s*\d+)?\b/g, "page #")
+    .replace(/\bpg\.?\s*\d+(\s*(of|\/)\s*\d+)?\b/g, "pg #")
     .replace(/\b\d+\s*\/\s*\d+\b/g, "#/#")
-    .replace(/([|\-–—]\s*)\d+\s*$/g, "$1#")
-    .replace(/\s+/g, " ");
+    .replace(/([|\-–—]\s*)\d+\s*$/g, "$1#");
 }
 
 function isEligibleChromeLine(fingerprint) {
