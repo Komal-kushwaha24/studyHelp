@@ -23,6 +23,7 @@ function normalizeTrueFalseLabel(value) {
 export const generateQuizRequestSchema = z
   .object({
     documentId: z.string().uuid("Invalid document ID"),
+    studySessionId: z.string().uuid("Invalid study session ID").optional(),
     totalQuestions: z
       .number({ error: "totalQuestions must be a number" })
       .int("totalQuestions must be an integer")
@@ -59,6 +60,12 @@ export const documentIdParamForQuizSchema = z
 export const quizResultQuerySchema = z
   .object({
     attemptId: z.string().uuid("Invalid attempt ID").optional(),
+  })
+  .strict();
+
+export const quizHistoryQuerySchema = z
+  .object({
+    studySessionId: z.string().uuid("Invalid study session ID").optional(),
   })
   .strict();
 

@@ -77,12 +77,14 @@ function createInMemoryFlashcardDb({ failOnCardInsert = false } = {}) {
     const normalized = sql.replace(/\s+/g, " ").trim();
 
     if (normalized.startsWith("INSERT INTO public.flashcard_decks")) {
-      const [user_id, document_id, title] = params;
+      const [user_id, document_id, study_session_id, title] =
+        params.length === 4 ? params : [params[0], params[1], null, params[2]];
       const now = nextIso();
       const row = {
         id: makeUuid("aaaaaaaa-aaaa-4aaa-8aaa", ++deckSeq),
         user_id,
         document_id,
+        study_session_id,
         title,
         created_at: now,
         updated_at: now,

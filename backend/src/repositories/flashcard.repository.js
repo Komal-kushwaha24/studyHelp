@@ -6,6 +6,7 @@ function normalizeDeckRow(row) {
     id: row.id,
     userId: row.user_id,
     documentId: row.document_id,
+    studySessionId: row.study_session_id ?? null,
     documentTitle: row.document_title ?? null,
     title: row.title,
     cardCount:
@@ -105,13 +106,41 @@ export function createFlashcardRepository({
    * Atomically persist a flashcard deck and all generated flashcards inside
    * one PostgreSQL transaction. Rolls back the deck if card insertion fails.
    */
-  async function createDeckWithCards({ userId, documentId, title, flashcards }) {
+  async function findOwnedStudySession({ userId, studySessionId }) {
+    const rows = await executeQuery(
+      `SELECT id, user_id, title
+       FROM public.study_sessions
+       WHERE id = $1
+         AND user_id = $2`,
+      [studySessionId, userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async function isDocumentInStudySession({ studySessionId, documentId }) {
+    const rows = await executeQuery(
+      `SELECT 1
+       FROM public.study_session_documents
+       WHERE study_session_id = $1
+         AND document_id = $2`,
+      [studySessionId, documentId],
+    );
+    return rows.length > 0;
+  }
+
+  async function createDeckWithCards({
+    userId,
+    documentId,
+    studySessionId = null,
+    title,
+    flashcards,
+  }) {
     return runInTransaction(async (txQuery) => {
       const deckRows = await txQuery(
-        `INSERT INTO public.flashcard_decks (user_id, document_id, title)
-         VALUES ($1, $2, $3)
-         RETURNING id, user_id, document_id, title, created_at, updated_at`,
-        [userId, documentId, title],
+        `INSERT INTO public.flashcard_decks (user_id, document_id, study_session_id, title)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, user_id, document_id, study_session_id, title, created_at, updated_at`,
+        [userId, documentId, studySessionId ?? null, title],
       );
 
       const deckRow = deckRows[0];
@@ -172,12 +201,15 @@ export function createFlashcardRepository({
    * List all flashcard decks belonging to the authenticated user with real
    * database `card_count` and source document metadata, newest first.
    */
-  async function listDecksForUser({ userId }) {
+  async function listDecksForUser({ userId, studySessionId = null }) {
+    const hasSessionFilter =
+      typeof studySessionId === "string" && studySessionId.trim() !== "";
     const rows = await executeQuery(
       `SELECT
          d.id,
          d.user_id,
          d.document_id,
+         d.study_session_id,
          d.title,
          d.created_at,
          d.updated_at,
@@ -189,10 +221,10 @@ export function createFlashcardRepository({
         AND doc.id = d.document_id
        LEFT JOIN public.flashcards AS f
          ON f.deck_id = d.id
-       WHERE d.user_id = $1
+       WHERE d.user_id = $1${hasSessionFilter ? "\n         AND d.study_session_id = $2" : ""}
        GROUP BY d.id, doc.title
        ORDER BY d.created_at DESC, d.id DESC`,
-      [userId],
+      hasSessionFilter ? [userId, studySessionId] : [userId],
     );
 
     return rows.map(normalizeDeckRow);
@@ -207,6 +239,7 @@ export function createFlashcardRepository({
          d.id,
          d.user_id,
          d.document_id,
+         d.study_session_id,
          d.title,
          d.created_at,
          d.updated_at,
@@ -388,6 +421,8 @@ export function createFlashcardRepository({
 
   return {
     listActiveChunksForFlashcards,
+    findOwnedStudySession,
+    isDocumentInStudySession,
     createDeckWithCards,
     listDecksForUser,
     findOwnedDeckWithCards,

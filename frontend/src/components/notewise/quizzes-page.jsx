@@ -112,7 +112,7 @@ function QuizzesHub({ lockedCourseId }) {
     const targetDocId = historyDocId
     const targetNonce = historyReloadNonce
 
-    getDocumentQuizHistory(authFetch, targetDocId)
+    getDocumentQuizHistory(authFetch, targetDocId, lockedCourseId || undefined)
       .then((data) => {
         if (!active) return
         setHistoryState({
@@ -137,7 +137,7 @@ function QuizzesHub({ lockedCourseId }) {
     return () => {
       active = false
     }
-  }, [authFetch, historyDocId, historyReloadNonce])
+  }, [authFetch, historyDocId, historyReloadNonce, lockedCourseId])
 
   const isHistoryLoading =
     Boolean(historyDocId) &&
@@ -172,6 +172,7 @@ function QuizzesHub({ lockedCourseId }) {
     try {
       const response = await generateQuiz(authFetch, {
         documentId: selectedReadyDocId,
+        studySessionId: lockedCourseId || undefined,
         totalQuestions: count,
         questionTypes,
         difficulty,

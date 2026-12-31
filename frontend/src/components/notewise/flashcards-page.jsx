@@ -86,7 +86,7 @@ function FlashcardsHub({ lockedCourseId }) {
   useEffect(() => {
     let active = true
 
-    listFlashcardDecks(authFetch)
+    listFlashcardDecks(authFetch, lockedCourseId || undefined)
       .then((decks) => {
         if (!active) return
         setDeckState({ status: 'ready', decks, error: '' })
@@ -103,19 +103,14 @@ function FlashcardsHub({ lockedCourseId }) {
     return () => {
       active = false
     }
-  }, [authFetch, deckReloadNonce])
+  }, [authFetch, deckReloadNonce, lockedCourseId])
 
   const retryDecks = useCallback(() => {
     setDeckState({ status: 'loading', decks: [], error: '' })
     setDeckReloadNonce((n) => n + 1)
   }, [])
 
-  const visibleDecks = useMemo(() => {
-    const allDecks = deckState.decks ?? []
-    if (!lockedCourseId) return allDecks
-    const allowedDocIds = new Set(candidateDocuments.map((d) => d.id))
-    return allDecks.filter((deck) => allowedDocIds.has(deck.documentId))
-  }, [deckState.decks, lockedCourseId, candidateDocuments])
+  const visibleDecks = deckState.decks ?? []
 
   async function handleGenerateSubmit(e) {
     e.preventDefault()
@@ -128,6 +123,7 @@ function FlashcardsHub({ lockedCourseId }) {
     try {
       const response = await generateFlashcards(authFetch, {
         documentId: selectedReadyDocId,
+        studySessionId: lockedCourseId || undefined,
         totalCards,
       })
       const createdDeckId = response?.deckId || response?.deck?.id

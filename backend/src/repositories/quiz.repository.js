@@ -6,6 +6,7 @@ function normalizeQuizRow(row) {
     id: row.id,
     userId: row.user_id,
     documentId: row.document_id,
+    studySessionId: row.study_session_id ?? null,
     documentTitle: row.document_title ?? null,
     totalQuestions: row.total_questions,
     mcqCount: row.mcq_count,
@@ -141,9 +142,32 @@ export function createQuizRepository({
    * Atomically persist a generated quiz and all of its validated questions
    * inside one PostgreSQL transaction.
    */
+  async function findOwnedStudySession({ userId, studySessionId }) {
+    const rows = await executeQuery(
+      `SELECT id, user_id, title
+       FROM public.study_sessions
+       WHERE id = $1
+         AND user_id = $2`,
+      [studySessionId, userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async function isDocumentInStudySession({ studySessionId, documentId }) {
+    const rows = await executeQuery(
+      `SELECT 1
+       FROM public.study_session_documents
+       WHERE study_session_id = $1
+         AND document_id = $2`,
+      [studySessionId, documentId],
+    );
+    return rows.length > 0;
+  }
+
   async function createQuizWithQuestions({
     userId,
     documentId,
+    studySessionId = null,
     totalQuestions,
     mcqCount,
     trueFalseCount,
@@ -156,6 +180,7 @@ export function createQuizRepository({
         `INSERT INTO public.quizzes (
            user_id,
            document_id,
+           study_session_id,
            total_questions,
            mcq_count,
            true_false_count,
@@ -163,11 +188,12 @@ export function createQuizRepository({
            status,
            generation_metadata
          )
-         VALUES ($1, $2, $3, $4, $5, $6, 'ready', $7::jsonb)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'ready', $8::jsonb)
          RETURNING
            id,
            user_id,
            document_id,
+           study_session_id,
            total_questions,
            mcq_count,
            true_false_count,
@@ -178,6 +204,7 @@ export function createQuizRepository({
         [
           userId,
           documentId,
+          studySessionId ?? null,
           totalQuestions,
           mcqCount,
           trueFalseCount,
@@ -257,6 +284,7 @@ export function createQuizRepository({
          q.id,
          q.user_id,
          q.document_id,
+         q.study_session_id,
          q.total_questions,
          q.mcq_count,
          q.true_false_count,
@@ -473,12 +501,15 @@ export function createQuizRepository({
   /**
    * Fetch quiz generation and completed attempt history for an owned document.
    */
-  async function listDocumentQuizHistory({ userId, documentId }) {
+  async function listDocumentQuizHistory({ userId, documentId, studySessionId = null }) {
+    const hasSessionFilter =
+      typeof studySessionId === "string" && studySessionId.trim() !== "";
     const quizRows = await executeQuery(
       `SELECT
          q.id,
          q.user_id,
          q.document_id,
+         q.study_session_id,
          q.total_questions,
          q.mcq_count,
          q.true_false_count,
@@ -492,9 +523,9 @@ export function createQuizRepository({
          ON d.user_id = q.user_id
         AND d.id = q.document_id
        WHERE q.user_id = $1
-         AND q.document_id = $2
+         AND q.document_id = $2${hasSessionFilter ? "\n         AND q.study_session_id = $3" : ""}
        ORDER BY q.created_at DESC, q.id DESC`,
-      [userId, documentId],
+      hasSessionFilter ? [userId, documentId, studySessionId] : [userId, documentId],
     );
 
     if (quizRows.length === 0) {
@@ -519,9 +550,9 @@ export function createQuizRepository({
          ON q.user_id = a.user_id
         AND q.id = a.quiz_id
        WHERE a.user_id = $1
-         AND q.document_id = $2
+         AND q.document_id = $2${hasSessionFilter ? "\n         AND q.study_session_id = $3" : ""}
        ORDER BY a.completed_at DESC, a.id DESC`,
-      [userId, documentId],
+      hasSessionFilter ? [userId, documentId, studySessionId] : [userId, documentId],
     );
 
     const attemptsByQuizId = new Map();
@@ -549,6 +580,7 @@ export function createQuizRepository({
       return {
         quizId: quiz.id,
         documentId: quiz.documentId,
+        studySessionId: quiz.studySessionId ?? null,
         documentTitle: quiz.documentTitle,
         totalQuestions: quiz.totalQuestions,
         mcqCount: quiz.mcqCount,
@@ -565,6 +597,8 @@ export function createQuizRepository({
 
   return {
     listActiveChunksForQuiz,
+    findOwnedStudySession,
+    isDocumentInStudySession,
     createQuizWithQuestions,
     findOwnedQuizWithQuestions,
     createQuizAttemptAtomic,

@@ -85,6 +85,7 @@ function createInMemoryQuizDb({ failOnQuestionInsert = false, failOnAttemptInser
       const [
         user_id,
         document_id,
+        study_session_id,
         total_questions,
         mcq_count,
         true_false_count,
@@ -95,6 +96,7 @@ function createInMemoryQuizDb({ failOnQuestionInsert = false, failOnAttemptInser
         id: makeUuid("aaaaaaaa-aaaa-4aaa-8aaa", ++quizSeq),
         user_id,
         document_id,
+        study_session_id,
         total_questions,
         mcq_count,
         true_false_count,

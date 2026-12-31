@@ -5,7 +5,10 @@ import {
 import { QuizContextError } from "../services/quiz/contextSelection.service.js";
 import { QuizGenerationError } from "../services/quiz/quizGeneration.service.js";
 import { QuizServiceError, quizService } from "../services/quiz/quiz.service.js";
-import { quizResultQuerySchema } from "../validation/quiz.schema.js";
+import {
+  quizHistoryQuerySchema,
+  quizResultQuerySchema,
+} from "../validation/quiz.schema.js";
 
 function requireUserId(req, res) {
   const userId = req.user?.id;
@@ -71,6 +74,7 @@ export function createQuizControllers({ quizSvc = quizService } = {}) {
       const result = await quizSvc.generateAndSaveQuiz({
         userId,
         documentId: req.body.documentId,
+        studySessionId: req.body.studySessionId ?? null,
         totalQuestions: req.body.totalQuestions,
         questionTypes: req.body.questionTypes,
         difficulty: req.body.difficulty,
@@ -165,9 +169,18 @@ export function createQuizControllers({ quizSvc = quizService } = {}) {
       const userId = requireUserId(req, res);
       if (!userId) return undefined;
 
+      const parsedQuery = quizHistoryQuerySchema.safeParse(req.query ?? {});
+      if (!parsedQuery.success) {
+        return res.status(400).json({
+          success: false,
+          message: parsedQuery.error.issues[0]?.message || "Invalid query parameters.",
+        });
+      }
+
       const history = await quizSvc.getDocumentQuizHistory({
         userId,
         documentId: req.params.documentId,
+        studySessionId: parsedQuery.data.studySessionId ?? null,
       });
 
       return res.status(200).json({

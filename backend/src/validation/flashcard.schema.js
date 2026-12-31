@@ -9,6 +9,7 @@ export const FLASHCARD_COUNTS = Object.freeze([10, 15, 20, 30]);
 export const generateFlashcardsRequestSchema = z
   .object({
     documentId: z.string().uuid("Invalid document ID"),
+    studySessionId: z.string().uuid("Invalid study session ID").optional(),
     totalCards: z
       .number({ error: "totalCards must be a number" })
       .int("totalCards must be an integer")
@@ -22,6 +23,12 @@ export const generateFlashcardsRequestSchema = z
 export const deckIdParamSchema = z
   .object({
     deckId: z.string().uuid("Invalid deck ID"),
+  })
+  .strict();
+
+export const listFlashcardsQuerySchema = z
+  .object({
+    studySessionId: z.string().uuid("Invalid study session ID").optional(),
   })
   .strict();
 

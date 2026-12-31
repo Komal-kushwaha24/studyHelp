@@ -254,6 +254,7 @@ export function CourseShell({ courseId, children }) {
       : docs[0]) || null
   const activeSessionKey = activeDoc ? activeDoc.backendDocumentId || activeDoc.id : course.id
   const subtitle = typeof course.description === 'string' ? course.description.trim() : ''
+  const isFullWidthTab = activeTab === 'quizzes' || activeTab === 'flashcards'
 
   return (
     <CourseWorkspaceProvider value={contextValue}>
@@ -278,15 +279,17 @@ export function CourseShell({ courseId, children }) {
           </div>
 
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="focused-toggle"
-              aria-pressed={focusedReading}
-              onClick={() => setFocusedReading((prev) => !prev)}
-            >
-              {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
-              <span>{focusedReading ? 'Show MissT Tutor' : 'Hide MissT Tutor'}</span>
-            </button>
+            {!isFullWidthTab && (
+              <button
+                type="button"
+                className="focused-toggle"
+                aria-pressed={focusedReading}
+                onClick={() => setFocusedReading((prev) => !prev)}
+              >
+                {focusedReading ? <PanelRightOpen size={14} /> : <EyeOff size={14} />}
+                <span>{focusedReading ? 'Show MissT Tutor' : 'Hide MissT Tutor'}</span>
+              </button>
+            )}
             <button
               type="button"
               className="button secondary small-button"
@@ -318,76 +321,82 @@ export function CourseShell({ courseId, children }) {
 
         <CourseTabs id={course.id} active={activeTab} />
 
-        <div className={`course-split ${focusedReading ? 'course-split--focused' : ''}`}>
-          <div className="course-split-main stack" style={{ gap: 14, minWidth: 0 }}>
-            <div className="source-pills" aria-label="Select study session materials">
-              <button
-                type="button"
-                className="source-pill source-pill--icon"
-                title="Add study material"
-                aria-label="Add study material"
-                onClick={() => setImportOpen(true)}
-              >
-                <Plus size={14} />
-              </button>
-              {docs.length > 1 && (
-                <button
-                  type="button"
-                  className={`source-pill ${isAllSelected ? 'active' : ''}`}
-                  onClick={() => setSelectedDocumentIds([])}
-                >
-                  All Material ({docs.length})
-                </button>
-              )}
-              {docs.map((doc) => {
-                const selected =
-                  selectedDocumentIds.includes(doc.id) || (docs.length === 1 && isAllSelected)
-                return (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    className={`source-pill ${selected ? 'active' : ''}`}
-                    onClick={() => setSelectedDocumentIds([doc.id])}
-                  >
-                    <FileText size={13} />
-                    <span className="truncate" style={{ maxWidth: 180 }}>
-                      {doc.name}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-
+        {isFullWidthTab ? (
+          <div className="stack" style={{ gap: 16, minWidth: 0, marginTop: 14 }}>
             {children}
           </div>
+        ) : (
+          <div className={`course-split ${focusedReading ? 'course-split--focused' : ''}`}>
+            <div className="course-split-main stack" style={{ gap: 14, minWidth: 0 }}>
+              <div className="source-pills" aria-label="Select study session materials">
+                <button
+                  type="button"
+                  className="source-pill source-pill--icon"
+                  title="Add study material"
+                  aria-label="Add study material"
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Plus size={14} />
+                </button>
+                {docs.length > 1 && (
+                  <button
+                    type="button"
+                    className={`source-pill ${isAllSelected ? 'active' : ''}`}
+                    onClick={() => setSelectedDocumentIds([])}
+                  >
+                    All Material ({docs.length})
+                  </button>
+                )}
+                {docs.map((doc) => {
+                  const selected =
+                    selectedDocumentIds.includes(doc.id) || (docs.length === 1 && isAllSelected)
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      className={`source-pill ${selected ? 'active' : ''}`}
+                      onClick={() => setSelectedDocumentIds([doc.id])}
+                    >
+                      <FileText size={13} />
+                      <span className="truncate" style={{ maxWidth: 180 }}>
+                        {doc.name}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
 
-          {!focusedReading ? (
-            <MissTAIPanel
-              key={activeSessionKey}
-              sessionKey={activeSessionKey}
-              documentId={activeDoc?.backendDocumentId || null}
-              documentStatus={activeDoc?.status || ''}
-              isReprocessing={Boolean(activeDoc?.isReprocessing)}
-              courseName={course.title}
-              activeDocName={activeDoc?.name || ''}
-              selectedCount={selectedDocumentIds.length}
-              totalCount={docs.length}
-              onViewSource={jumpToSource}
-              onCollapse={() => setFocusedReading(true)}
-              pendingPrompt={pendingMissTPrompt}
-              onConsumePendingPrompt={consumePendingPrompt}
-            />
-          ) : (
-            <button
-              type="button"
-              className="button secondary small-button"
-              style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 30 }}
-              onClick={() => setFocusedReading(false)}
-            >
-              <Eye size={14} /> Open MissT Tutor
-            </button>
-          )}
-        </div>
+              {children}
+            </div>
+
+            {!focusedReading ? (
+              <MissTAIPanel
+                key={activeSessionKey}
+                sessionKey={activeSessionKey}
+                documentId={activeDoc?.backendDocumentId || null}
+                documentStatus={activeDoc?.status || ''}
+                isReprocessing={Boolean(activeDoc?.isReprocessing)}
+                courseName={course.title}
+                activeDocName={activeDoc?.name || ''}
+                selectedCount={selectedDocumentIds.length}
+                totalCount={docs.length}
+                onViewSource={jumpToSource}
+                onCollapse={() => setFocusedReading(true)}
+                pendingPrompt={pendingMissTPrompt}
+                onConsumePendingPrompt={consumePendingPrompt}
+              />
+            ) : (
+              <button
+                type="button"
+                className="button secondary small-button"
+                style={{ position: 'fixed', right: 24, bottom: 24, zIndex: 30 }}
+                onClick={() => setFocusedReading(false)}
+              >
+                <Eye size={14} /> Open MissT Tutor
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {importOpen && (

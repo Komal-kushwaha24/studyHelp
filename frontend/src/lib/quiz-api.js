@@ -112,6 +112,7 @@ export async function generateQuiz(
   authFetch,
   {
     documentId,
+    studySessionId,
     totalQuestions = DEFAULT_QUIZ_QUESTION_COUNT,
     questionTypes = QUIZ_QUESTION_TYPES,
     difficulty = DEFAULT_QUIZ_DIFFICULTY,
@@ -121,15 +122,20 @@ export async function generateQuiz(
     ? Array.from(new Set(questionTypes)).filter((t) => QUIZ_QUESTION_TYPES.includes(t))
     : []
 
+  const payload = {
+    documentId,
+    totalQuestions: Number(totalQuestions),
+    questionTypes: validTypes.length > 0 ? validTypes : QUIZ_QUESTION_TYPES,
+    difficulty,
+  }
+  if (typeof studySessionId === 'string' && studySessionId.trim() !== '') {
+    payload.studySessionId = studySessionId.trim()
+  }
+
   return authFetch(`${QUIZZES_API_BASE}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      documentId,
-      totalQuestions: Number(totalQuestions),
-      questionTypes: validTypes.length > 0 ? validTypes : QUIZ_QUESTION_TYPES,
-      difficulty,
-    }),
+    body: JSON.stringify(payload),
   })
 }
 
@@ -183,8 +189,12 @@ export async function getQuizResult(authFetch, quizId, attemptId) {
  * @param {Function} authFetch
  * @param {string} documentId
  */
-export async function getDocumentQuizHistory(authFetch, documentId) {
-  return authFetch(`${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}/quiz-history`, {
+export async function getDocumentQuizHistory(authFetch, documentId, studySessionId) {
+  const qs =
+    typeof studySessionId === 'string' && studySessionId.trim() !== ''
+      ? `?studySessionId=${encodeURIComponent(studySessionId.trim())}`
+      : ''
+  return authFetch(`${DOCUMENTS_API_BASE}/${encodeURIComponent(documentId)}/quiz-history${qs}`, {
     method: 'GET',
   })
 }

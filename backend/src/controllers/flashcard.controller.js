@@ -7,6 +7,7 @@ import {
   FlashcardServiceError,
   flashcardService,
 } from "../services/flashcards/flashcard.service.js";
+import { listFlashcardsQuerySchema } from "../validation/flashcard.schema.js";
 
 function requireUserId(req, res) {
   const userId = req.user?.id;
@@ -70,6 +71,7 @@ export function createFlashcardControllers({ flashcardSvc = flashcardService } =
       const result = await flashcardSvc.generateAndSaveDeck({
         userId,
         documentId: req.body.documentId,
+        studySessionId: req.body.studySessionId ?? null,
         totalCards: req.body.totalCards,
       });
 
@@ -89,7 +91,18 @@ export function createFlashcardControllers({ flashcardSvc = flashcardService } =
       const userId = requireUserId(req, res);
       if (!userId) return undefined;
 
-      const result = await flashcardSvc.listUserDecks({ userId });
+      const parsedQuery = listFlashcardsQuerySchema.safeParse(req.query ?? {});
+      if (!parsedQuery.success) {
+        return res.status(400).json({
+          success: false,
+          message: parsedQuery.error.issues[0]?.message || "Invalid query parameters.",
+        });
+      }
+
+      const result = await flashcardSvc.listUserDecks({
+        userId,
+        studySessionId: parsedQuery.data.studySessionId ?? null,
+      });
       return res.status(200).json({
         success: true,
         ...result,

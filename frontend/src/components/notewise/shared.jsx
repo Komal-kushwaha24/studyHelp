@@ -214,8 +214,14 @@ export function Workspace({ children }) {
     path.startsWith('/misst-ai/') ||
     path === '/tutor' ||
     path.startsWith('/tutor/')
-  const isQuizzesPath = path === '/quizzes' || path.startsWith('/quizzes/')
-  const isFlashcardsPath = path === '/flashcards' || path.startsWith('/flashcards/')
+  const isQuizzesPath =
+    path === '/quizzes' ||
+    path.startsWith('/quizzes/') ||
+    /^\/courses\/[^/]+\/quizzes(?:\/|$)/.test(path)
+  const isFlashcardsPath =
+    path === '/flashcards' ||
+    path.startsWith('/flashcards/') ||
+    /^\/courses\/[^/]+\/flashcards(?:\/|$)/.test(path)
 
   const safeStudySessions = useMemo(
     () => (Array.isArray(studySessions) ? studySessions.filter(Boolean) : []),
@@ -241,8 +247,18 @@ export function Workspace({ children }) {
       label: 'Study Session',
       icon: Sparkles,
     },
-    { key: 'quizzes', href: '/quizzes', label: 'Quizzes', icon: Target },
-    { key: 'flashcards', href: '/flashcards', label: 'Flashcards', icon: Layers3 },
+    {
+      key: 'quizzes',
+      href: activeCourseId ? `/courses/${encodeURIComponent(activeCourseId)}/quizzes` : '/quizzes',
+      label: 'Quizzes',
+      icon: Target,
+    },
+    {
+      key: 'flashcards',
+      href: activeCourseId ? `/courses/${encodeURIComponent(activeCourseId)}/flashcards` : '/flashcards',
+      label: 'Flashcards',
+      icon: Layers3,
+    },
     { key: 'analytics', href: '/analytics', label: 'Progress', icon: ChartNoAxesCombined },
   ]
 

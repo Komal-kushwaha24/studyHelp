@@ -129,10 +129,31 @@ export function createQuizService({
   async function generateAndSaveQuiz({
     userId,
     documentId,
+    studySessionId = null,
     totalQuestions,
     questionTypes,
     difficulty,
   }) {
+    if (studySessionId) {
+      const session = await quizRepo.findOwnedStudySession({ userId, studySessionId });
+      if (!session) {
+        throw new QuizServiceError("Study session not found.", {
+          code: "STUDY_SESSION_NOT_FOUND",
+          statusCode: 404,
+        });
+      }
+      const linked = await quizRepo.isDocumentInStudySession({
+        studySessionId,
+        documentId,
+      });
+      if (!linked) {
+        throw new QuizServiceError(
+          "Selected document is not linked to this study session.",
+          { code: "DOCUMENT_NOT_IN_SESSION", statusCode: 400 },
+        );
+      }
+    }
+
     const generated = await generationSvc.generateQuizFromDocument({
       userId,
       documentId,
@@ -144,6 +165,7 @@ export function createQuizService({
     const persisted = await quizRepo.createQuizWithQuestions({
       userId,
       documentId,
+      studySessionId: studySessionId ?? null,
       totalQuestions: generated.totalQuestions,
       mcqCount: generated.distribution.mcq,
       trueFalseCount: generated.distribution.true_false,
@@ -160,6 +182,7 @@ export function createQuizService({
       quiz: {
         id: persisted.quiz.id,
         documentId: persisted.quiz.documentId,
+        studySessionId: persisted.quiz.studySessionId ?? null,
         documentTitle: generated.document.title,
         totalQuestions: persisted.quiz.totalQuestions,
         mcqCount: persisted.quiz.mcqCount,
@@ -184,6 +207,7 @@ export function createQuizService({
     return {
       id: record.quiz.id,
       documentId: record.quiz.documentId,
+      studySessionId: record.quiz.studySessionId ?? null,
       documentTitle: record.quiz.documentTitle,
       totalQuestions: record.quiz.totalQuestions,
       mcqCount: record.quiz.mcqCount,
@@ -309,7 +333,17 @@ export function createQuizService({
     };
   }
 
-  async function getDocumentQuizHistory({ userId, documentId }) {
+  async function getDocumentQuizHistory({ userId, documentId, studySessionId = null }) {
+    if (studySessionId) {
+      const session = await quizRepo.findOwnedStudySession({ userId, studySessionId });
+      if (!session) {
+        throw new QuizServiceError("Study session not found.", {
+          code: "STUDY_SESSION_NOT_FOUND",
+          statusCode: 404,
+        });
+      }
+    }
+
     const doc = await documentRepo.findDocumentStateById({ documentId, userId });
     if (!doc) {
       throw new QuizServiceError("Document not found.", {
@@ -321,6 +355,7 @@ export function createQuizService({
     const quizzes = await quizRepo.listDocumentQuizHistory({
       userId,
       documentId: doc.id,
+      studySessionId: studySessionId ?? null,
     });
 
     return {

@@ -87,23 +87,32 @@ export function shuffleCards(cards, randomFn = Math.random) {
  */
 export async function generateFlashcards(
   authFetch,
-  { documentId, totalCards = DEFAULT_FLASHCARD_COUNT },
+  { documentId, studySessionId, totalCards = DEFAULT_FLASHCARD_COUNT },
 ) {
+  const payload = {
+    documentId,
+    totalCards: Number(totalCards),
+  }
+  if (typeof studySessionId === 'string' && studySessionId.trim() !== '') {
+    payload.studySessionId = studySessionId.trim()
+  }
   return authFetch(`${FLASHCARDS_API_BASE}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      documentId,
-      totalCards: Number(totalCards),
-    }),
+    body: JSON.stringify(payload),
   })
 }
 
 /**
- * List all saved flashcard decks owned by the signed-in user.
+ * List all saved flashcard decks owned by the signed-in user (optionally
+ * filtered strictly to one study session).
  */
-export async function listFlashcardDecks(authFetch) {
-  const data = await authFetch(FLASHCARDS_API_BASE, { method: 'GET' })
+export async function listFlashcardDecks(authFetch, studySessionId) {
+  const qs =
+    typeof studySessionId === 'string' && studySessionId.trim() !== ''
+      ? `?studySessionId=${encodeURIComponent(studySessionId.trim())}`
+      : ''
+  const data = await authFetch(`${FLASHCARDS_API_BASE}${qs}`, { method: 'GET' })
   return Array.isArray(data?.decks) ? data.decks : []
 }
 

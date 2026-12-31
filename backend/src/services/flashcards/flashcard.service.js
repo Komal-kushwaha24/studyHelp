@@ -18,7 +18,35 @@ export function createFlashcardService({
   flashcardRepo = flashcardRepository,
   generationSvc = flashcardGenerationService,
 } = {}) {
-  async function generateAndSaveDeck({ userId, documentId, totalCards }) {
+  async function generateAndSaveDeck({
+    userId,
+    documentId,
+    studySessionId = null,
+    totalCards,
+  }) {
+    if (studySessionId) {
+      const session = await flashcardRepo.findOwnedStudySession({
+        userId,
+        studySessionId,
+      });
+      if (!session) {
+        throw new FlashcardServiceError("Study session not found.", {
+          code: "STUDY_SESSION_NOT_FOUND",
+          statusCode: 404,
+        });
+      }
+      const linked = await flashcardRepo.isDocumentInStudySession({
+        studySessionId,
+        documentId,
+      });
+      if (!linked) {
+        throw new FlashcardServiceError(
+          "Selected document is not linked to this study session.",
+          { code: "DOCUMENT_NOT_IN_SESSION", statusCode: 400 },
+        );
+      }
+    }
+
     const generated = await generationSvc.generateFlashcardsFromDocument({
       userId,
       documentId,
@@ -28,6 +56,7 @@ export function createFlashcardService({
     const persisted = await flashcardRepo.createDeckWithCards({
       userId,
       documentId,
+      studySessionId: studySessionId ?? null,
       title: generated.title,
       flashcards: generated.flashcards,
     });
@@ -42,8 +71,24 @@ export function createFlashcardService({
     };
   }
 
-  async function listUserDecks({ userId }) {
-    const decks = await flashcardRepo.listDecksForUser({ userId });
+  async function listUserDecks({ userId, studySessionId = null }) {
+    if (studySessionId) {
+      const session = await flashcardRepo.findOwnedStudySession({
+        userId,
+        studySessionId,
+      });
+      if (!session) {
+        throw new FlashcardServiceError("Study session not found.", {
+          code: "STUDY_SESSION_NOT_FOUND",
+          statusCode: 404,
+        });
+      }
+    }
+
+    const decks = await flashcardRepo.listDecksForUser({
+      userId,
+      studySessionId: studySessionId ?? null,
+    });
     return { decks };
   }
 
