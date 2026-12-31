@@ -1,11 +1,10 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { ArrowRight, BookOpen, BrainCircuit, ChartNoAxesCombined, Check, ChevronDown, ChevronRight, Compass, FileText, Layers3, LayoutDashboard, LogOut, Menu, MessageCircle, Search, Sparkles, Target, UserRound, X, Zap, } from 'lucide-react';
+import { ArrowRight, BookOpen, BrainCircuit, Compass, ChevronDown, FileText, Layers3, LayoutDashboard, LogOut, Menu, MessageCircle, Search, Sparkles, Target, UserRound, X, Zap, } from 'lucide-react';
 import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/dropdown';
 import { clearInMemoryWorkspaceCache } from './app-state';
 import { useAuth } from './auth-context';
 import { Brand } from './shared';
-import { HeroBook } from './hero-book';
 const workflowSteps = [
     {
         icon: FileText,
@@ -26,16 +25,16 @@ const workflowSteps = [
         desc: 'Move from passive reading to active recall with course quizzes, answer reviews, and focused flashcard decks.',
     },
     {
-        icon: ChartNoAxesCombined,
-        step: 'Step 04 · Evaluate',
-        title: 'Understand your learning performance',
-        desc: 'See course progress and topic-level comprehension clearly so fragile concepts stand out early.',
+        icon: LayoutDashboard,
+        step: 'Step 04 · Review',
+        title: 'Track sessions from your dashboard',
+        desc: 'See all saved study sessions, uploaded PDFs, quizzes, and flashcard decks in one clean overview.',
     },
     {
         icon: Sparkles,
         step: 'Step 05 · Improve',
         title: 'Strengthen weak concepts',
-        desc: 'Focus extra practice quizzes and flashcards on weaker topics highlighted by your analytics.',
+        desc: 'Revisit quiz explanations and flip through flashcards until difficult concepts stick.',
     },
 ];
 const featureCategories = [
@@ -90,17 +89,6 @@ const featureCategories = [
             },
         ],
     },
-    {
-        heading: 'Learning analytics',
-        items: [
-            {
-                icon: ChartNoAxesCombined,
-                eyebrow: 'Learning analytics',
-                title: 'Topic Mastery & Weak Topics',
-                desc: 'Track quiz performance trends and identify weaker topics across courses using transparent accuracy rules.',
-            },
-        ],
-    },
 ];
 const aboutPrinciples = [
     {
@@ -122,104 +110,6 @@ const aboutPrinciples = [
         desc: 'Weak-topic indicators highlight concrete quiz accuracy and flashcard mastery signals rather than guesswork.',
     },
 ];
-export function PreviewWindow() {
-    return (<div className="hero-art">
-      <div className="preview-window">
-        <div className="preview-top">
-          <span className="dot"/>
-          <span className="dot"/>
-          <span className="dot"/>
-          <span className="tiny muted" style={{ marginLeft: 12 }}>
-            app.studyhelp.ai / dashboard
-          </span>
-        </div>
-        <div className="preview-content">
-          <div className="preview-sidebar">
-            <Brand />
-            <div style={{ marginTop: 20 }} className="tiny muted">
-              WORKSPACE
-            </div>
-            <div className="preview-side-item active">▦ &nbsp; Overview</div>
-            <div className="preview-side-item">▤ &nbsp; My Courses</div>
-            <div className="preview-side-item">✧ &nbsp; MissT Tutor</div>
-            <div className="preview-side-item">✦ &nbsp; Flashcards</div>
-            <div className="preview-side-item">▥ &nbsp; Analytics</div>
-          </div>
-          <div className="preview-main">
-            <div className="between">
-              <div>
-                <div className="tiny muted">YOUR LEARNING SPACE</div>
-                <strong style={{ fontSize: 15 }}>
-                  Welcome to StudyHelp <span style={{ color: 'var(--primary)' }}>✦</span>
-                </strong>
-              </div>
-              <span className="avatar" style={{ width: 25, height: 25, fontSize: 8 }}>
-                S
-              </span>
-            </div>
-            <div style={{
-            background: 'var(--lavender)',
-            padding: 12,
-            borderRadius: 6,
-            marginTop: 12,
-        }}>
-              <strong style={{ fontSize: 10 }}>
-                Upload → Understand → Practice → Evaluate → Improve
-              </strong>
-              <div className="tiny muted">
-                Illustrative frontend workspace preview using sample data.
-              </div>
-            </div>
-            <div className="preview-stats">
-              {[
-            ['Library', 'Documents'],
-            ['MissT Tutor', 'Grounded QA'],
-            ['Analytics', 'Weak topics'],
-        ].map(([n, l]) => (<div className="preview-stat" key={l}>
-                  <div className="tiny muted">{l}</div>
-                  <strong style={{ fontSize: 14 }}>{n}</strong>
-                </div>))}
-            </div>
-            <div className="grid grid-2" style={{ gap: 8 }}>
-              <div className="preview-stat">
-                <strong style={{ fontSize: 9 }}>Study activity</strong>
-                <div className="preview-bars">
-                  {[40, 66, 48, 75, 100, 65, 86].map((n, i) => (<span key={i} style={{ height: `${n}%` }}/>))}
-                </div>
-              </div>
-              <div className="preview-stat">
-                <strong style={{ fontSize: 9 }}>Active course</strong>
-                <div className="row" style={{ marginTop: 14, gap: 7 }}>
-                  <div className="course-icon" style={{ width: 25, height: 25 }}>
-                    <Layers3 size={13}/>
-                  </div>
-                  <div>
-                    <strong style={{ fontSize: 9 }}>Your Course Library</strong>
-                    <div className="tiny muted">Notes &amp; practice</div>
-                  </div>
-                </div>
-                <div className="progress" style={{ marginTop: 14, height: 4 }}>
-                  <span style={{ width: '68%' }}/>
-                </div>
-                <div className="tiny muted" style={{ marginTop: 5 }}>
-                  Illustrative workspace preview
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="floating-note">
-        <div className="stat-icon">
-          <Sparkles size={16}/>
-        </div>
-        <div>
-          <strong style={{ fontSize: 11 }}>Ask MissT Tutor</strong>
-          <div className="tiny muted">Grounded in your notes</div>
-        </div>
-      </div>
-    </div>);
-}
 export function MarketingNav() {
     const { pathname: path } = useLocation();
     const navigate = useNavigate();
@@ -362,81 +252,6 @@ export function Footer() {
       </div>
     </footer>);
 }
-export function Landing() {
-    const { status } = useAuth();
-    return (<div className="landing-page">
-      <MarketingNav />
-      <main>
-        <section className="hero">
-          <div className="reveal">
-            <span className="pill">
-              <Sparkles size={13}/> Turn your study material into your personal learning journey
-            </span>
-            <h1>
-              Stop just reading.
-              <br />
-              <em>Start actually</em>
-              <br />
-              learning.
-            </h1>
-            <p>
-              Upload your notes and PDFs, organize course materials, practice with quizzes and
-              flashcards, and spot weaker topics clearly.
-            </p>
-            <div className="hero-actions">
-              {status === 'loading' ? (<span className="button" style={{ opacity: 0.78, cursor: 'default' }} role="status" aria-live="polite">
-                  Checking session...
-                </span>) : status === 'authenticated' ? (<Link to="/dashboard" className="button">
-                  Go to Dashboard <ArrowRight size={16}/>
-                </Link>) : (<Link to="/signup" className="button">
-                  Get started <ArrowRight size={16}/>
-                </Link>)}
-              <a href="#features" className="button secondary">
-                Explore how it works <ChevronRight size={16}/>
-              </a>
-            </div>
-            <div className="hero-note">
-              <Check size={15} color="var(--primary)"/> Upload → Understand → Practice → Evaluate →
-              Improve <span>·</span> Frontend UI preview
-            </div>
-          </div>
-          <div className="hero-visual">
-            <HeroBook />
-            <PreviewWindow />
-          </div>
-        </section>
-
-        <section className="marketing-section" style={{ background: 'var(--card)' }} id="features">
-          <div className="marketing-inner">
-            <div className="between" style={{ alignItems: 'end', flexWrap: 'wrap' }}>
-              <div className="section-heading">
-                <span className="eyebrow">Connected study tools</span>
-                <h2>From notes to lasting mastery.</h2>
-                <p>
-                  Read cleanly, ask MissT Tutor inside your course documents, test recall, and spot weak
-                  topics early.
-                </p>
-              </div>
-              <Link className="button secondary" to="/features">
-                Explore all features <ArrowRight size={15}/>
-              </Link>
-            </div>
-            <div className="grid grid-3" style={{ marginTop: 35 }}>
-              {workflowSteps.map(({ icon: Icon, step, title, desc }) => (<article className="card feature-card" style={{ background: 'var(--background)' }} key={step}>
-                  <div className="feature-icon">
-                    <Icon size={20}/>
-                  </div>
-                  <span className="eyebrow">{step}</span>
-                  <h3 style={{ marginTop: 10 }}>{title}</h3>
-                  <p>{desc}</p>
-                </article>))}
-            </div>
-          </div>
-        </section>
-      </main>
-      <Footer />
-    </div>);
-}
 export function MarketingPage({ page }) {
     const isFeatures = page === 'features';
     const isHow = page === 'how-it-works';
@@ -516,12 +331,12 @@ export function MarketingPage({ page }) {
 
                 <div className="card panel between" style={{ marginTop: 42, flexWrap: 'wrap', gap: 20 }}>
                   <div className="stack" style={{ gap: 6, maxWidth: 640 }}>
-                    <span className="eyebrow">Frontend Preview Scope</span>
-                    <h3 style={{ fontSize: 19 }}>About MissT Tutor &amp; Illustrative Workspace Data</h3>
+                    <span className="eyebrow">Document-Grounded Learning</span>
+                    <h3 style={{ fontSize: 19 }}>About MissT Tutor &amp; Your Uploaded Material</h3>
                     <p className="muted small">
-                      This frontend showcases StudyHelp’s design, navigation, and planned workflows
-                      using clearly labeled illustrative data. Live file indexing, authentication,
-                      database persistence, and real LLM responses belong to upcoming backend phases.
+                      StudyHelp indexes your uploaded PDFs so MissT Tutor answers, AI Notes,
+                      quizzes, and flashcards stay anchored to your own study documents with page
+                      citations wherever evidence is found.
                     </p>
                   </div>
                   <div className="row" style={{ flexWrap: 'wrap' }}>

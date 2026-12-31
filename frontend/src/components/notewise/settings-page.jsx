@@ -66,6 +66,10 @@ export function SettingsPage() {
 
       <div className="card panel stack" style={{ gap: 14 }}>
         <h2 className="section-title">Profile</h2>
+        <p className="tiny muted">
+          Display name updates are currently stored in this browser only. Account email is tied to
+          your authenticated profile.
+        </p>
         <form
           className="stack"
           style={{ gap: 12 }}

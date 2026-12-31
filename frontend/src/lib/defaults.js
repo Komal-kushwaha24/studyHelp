@@ -1,7 +1,7 @@
 export const defaultProfile = {
   name: '',
   email: '',
-  plan: 'Frontend UI',
+  plan: '',
 }
 
 export const defaultPreferences = {

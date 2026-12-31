@@ -1,4 +1,4 @@
-import { Component, useEffect } from 'react'
+import { Component, Suspense, lazy, useEffect } from 'react'
 import {
   BrowserRouter,
   Link,
@@ -9,37 +9,77 @@ import {
   useLocation,
   useParams,
 } from 'react-router-dom'
-import { AnalyticsPage } from '@/components/notewise/analytics-page'
 import { AppStateProvider } from '@/components/notewise/app-state'
-import { AuthPage } from '@/components/notewise/auth'
 import { AuthProvider, GuestRoute, ProtectedRoute } from '@/components/notewise/auth-context'
 import { DocumentsProvider } from '@/components/notewise/documents-context'
 import { StudySessionsProvider } from '@/components/notewise/study-sessions-context'
-import {
-  CourseNotesTab,
-  CourseShell,
-  OriginalContentTab,
-  StandaloneMissTAIPage,
-} from '@/components/notewise/course-pages'
-import { DocumentLibrary, DocumentReader } from '@/components/notewise/documents-pages'
-import {
-  CourseFlashcardsTab,
-  FlashcardStudyRoute,
-  FlashcardsPage,
-} from '@/components/notewise/flashcards-page'
-import { MarketingPage } from '@/components/notewise/landing'
-import { PremiumLanding } from '@/components/notewise/premium-landing'
-import {
-  CourseQuizzesTab,
-  QuizRunnerRoute,
-  QuizzesPage,
-} from '@/components/notewise/quizzes-page'
-import { SettingsPage } from '@/components/notewise/settings-page'
 import { NotFoundCard, Workspace } from '@/components/notewise/shared'
-import { SummaryTab } from '@/components/notewise/summary-tab'
-import { CreateStudySessionFlow } from '@/components/notewise/welcome-session-hub'
-import { Dashboard } from '@/components/notewise/workspace-pages'
-import { Button, ErrorState, buttonVariants } from '@/components/ui'
+import { Button, ErrorState, LoadingState, buttonVariants } from '@/components/ui'
+
+// Route-level code splitting so the initial bundle stays small and fast.
+const PremiumLanding = lazy(() =>
+  import('@/components/notewise/premium-landing').then((m) => ({ default: m.PremiumLanding })),
+)
+const MarketingPage = lazy(() =>
+  import('@/components/notewise/landing').then((m) => ({ default: m.MarketingPage })),
+)
+const AuthPage = lazy(() =>
+  import('@/components/notewise/auth').then((m) => ({ default: m.AuthPage })),
+)
+const Dashboard = lazy(() =>
+  import('@/components/notewise/workspace-pages').then((m) => ({ default: m.Dashboard })),
+)
+const CreateStudySessionFlow = lazy(() =>
+  import('@/components/notewise/welcome-session-hub').then((m) => ({
+    default: m.CreateStudySessionFlow,
+  })),
+)
+const DocumentLibrary = lazy(() =>
+  import('@/components/notewise/documents-pages').then((m) => ({ default: m.DocumentLibrary })),
+)
+const DocumentReader = lazy(() =>
+  import('@/components/notewise/documents-pages').then((m) => ({ default: m.DocumentReader })),
+)
+const CourseShell = lazy(() =>
+  import('@/components/notewise/course-pages').then((m) => ({ default: m.CourseShell })),
+)
+const OriginalContentTab = lazy(() =>
+  import('@/components/notewise/course-pages').then((m) => ({ default: m.OriginalContentTab })),
+)
+const CourseNotesTab = lazy(() =>
+  import('@/components/notewise/course-pages').then((m) => ({ default: m.CourseNotesTab })),
+)
+const StandaloneMissTAIPage = lazy(() =>
+  import('@/components/notewise/course-pages').then((m) => ({ default: m.StandaloneMissTAIPage })),
+)
+const SummaryTab = lazy(() =>
+  import('@/components/notewise/summary-tab').then((m) => ({ default: m.SummaryTab })),
+)
+const CourseFlashcardsTab = lazy(() =>
+  import('@/components/notewise/flashcards-page').then((m) => ({
+    default: m.CourseFlashcardsTab,
+  })),
+)
+const FlashcardStudyRoute = lazy(() =>
+  import('@/components/notewise/flashcards-page').then((m) => ({
+    default: m.FlashcardStudyRoute,
+  })),
+)
+const FlashcardsPage = lazy(() =>
+  import('@/components/notewise/flashcards-page').then((m) => ({ default: m.FlashcardsPage })),
+)
+const CourseQuizzesTab = lazy(() =>
+  import('@/components/notewise/quizzes-page').then((m) => ({ default: m.CourseQuizzesTab })),
+)
+const QuizRunnerRoute = lazy(() =>
+  import('@/components/notewise/quizzes-page').then((m) => ({ default: m.QuizRunnerRoute })),
+)
+const QuizzesPage = lazy(() =>
+  import('@/components/notewise/quizzes-page').then((m) => ({ default: m.QuizzesPage })),
+)
+const SettingsPage = lazy(() =>
+  import('@/components/notewise/settings-page').then((m) => ({ default: m.SettingsPage })),
+)
 
 const ROUTE_TITLES = {
   '/': 'StudyHelp — Turn Your Study Material Into Your Personal Learning Journey',
@@ -135,7 +175,9 @@ class AppErrorBoundary extends Component {
 function WorkspaceLayout() {
   return (
     <Workspace>
-      <Outlet />
+      <Suspense fallback={<LoadingState label="Loading page..." rows={4} />}>
+        <Outlet />
+      </Suspense>
     </Workspace>
   )
 }
@@ -193,7 +235,14 @@ export default function App() {
             <DocumentsProvider>
               <StudySessionsProvider>
                 <RouteEffects />
-            <Routes>
+                <Suspense
+                  fallback={
+                    <div className="grid min-h-[60vh] place-items-center p-6">
+                      <LoadingState label="Loading StudyHelp..." rows={3} />
+                    </div>
+                  }
+                >
+                  <Routes>
               {/* Public Marketing */}
               <Route path="/" element={<PremiumLanding />} />
               <Route path="/features" element={<MarketingPage page="features" />} />
@@ -256,12 +305,13 @@ export default function App() {
                 <Route path="/quizzes/:quizId" element={<QuizRunnerRoute />} />
                 <Route path="/flashcards" element={<FlashcardsPage />} />
                 <Route path="/flashcards/:deckId" element={<FlashcardStudyRoute />} />
-                <Route path="/analytics/*" element={<AnalyticsPage />} />
+                <Route path="/analytics/*" element={<Navigate to="/dashboard" replace />} />
                 <Route path="/settings/*" element={<SettingsPage />} />
               </Route>
 
               <Route path="*" element={<NotFoundView />} />
-            </Routes>
+                  </Routes>
+                </Suspense>
               </StudySessionsProvider>
             </DocumentsProvider>
           </AppStateProvider>
