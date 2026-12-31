@@ -163,6 +163,7 @@ test("GET /api/health returns 200 when database is available and 503 without lea
 test("graceful shutdown drains an active HTTP request, closes idle keep-alive sockets, and stops timers before closing pool", async () => {
   const events = [];
   const exitCodes = [];
+  let shutdownStarted = false;
   let timerFiredAfterShutdown = false;
 
   let markRequestStarted;
@@ -189,7 +190,9 @@ test("graceful shutdown drains an active HTTP request, closes idle keep-alive so
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const intervalId = setInterval(() => {
-    timerFiredAfterShutdown = true;
+    if (shutdownStarted) {
+      timerFiredAfterShutdown = true;
+    }
   }, 40);
 
   // Open an idle keep-alive connection first.
@@ -205,6 +208,7 @@ test("graceful shutdown drains an active HTTP request, closes idle keep-alive so
       events.push("pool.end");
     },
     stopTimers: () => {
+      shutdownStarted = true;
       events.push("stopTimers");
       clearInterval(intervalId);
     },

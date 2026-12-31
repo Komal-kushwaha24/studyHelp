@@ -103,6 +103,10 @@ Reused existing `createRateLimiter` middleware in [auth.routes.js](../backend/sr
 3. **Database Health Endpoint (`GET /api/health`):**
    - Added `createHealthController` in [gracefulShutdown.js](../backend/src/utils/gracefulShutdown.js) and mounted `GET /api/health` in [server.js](../backend/src/server.js).
    - Reuses `checkDatabaseHealth()`; returns `200` `{ success: true, status: "ok", database: "connected" }` or `503` `{ success: false, status: "degraded", database: "unavailable" }` with zero raw DB error leakage.
+4. **Proxy, IP Resolution & Upload/Account Rate-Limit Hardening:**
+   - Added configurable `app.set("trust proxy", trustProxyHops)` (`TRUST_PROXY_HOPS`, default `1`) in [server.js](../backend/src/server.js) so rate limiters identify real client IPs behind Vercel/Render reverse proxies.
+   - Updated [vite.config.js](../frontend/vite.config.js) dev proxy target from `http://localhost:3000` to `http://127.0.0.1:3000` to prevent Windows IPv6/IPv4 first-request proxy resets.
+   - Added per-user `deleteAccountLimiter` (`10` / `15m`) on `DELETE /api/auth/account` in [auth.routes.js](../backend/src/routes/auth.routes.js) and `uploadRateLimiter` (`20` / `15m`) on `POST /api/documents` in [document.routes.js](../backend/src/routes/document.routes.js).
 
 ---
 

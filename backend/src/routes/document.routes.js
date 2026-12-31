@@ -53,12 +53,21 @@ const notesGenerateRateLimiter = createRateLimiter({
   keyGenerator: (req) => req.user?.id || req.ip || "unknown",
 });
 
+// Protect memoryStorage PDF upload capacity and Supabase Storage quota per user.
+const uploadRateLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  maxRequests: 20,
+  message: "Too many PDF upload requests. Please wait and try again.",
+  keyGenerator: (req) => req.user?.id || req.ip || "unknown",
+});
+
 // Every document endpoint requires a verified Bearer JWT; ownership is derived from req.user.id.
 router.use(authenticate);
 
 // Run uploadSinglePdf before validateRequest so multipart text fields are parsed into req.body first.
 router.post(
   "/",
+  uploadRateLimiter,
   uploadSinglePdf,
   validateRequest(uploadDocumentSchema),
   uploadDocument,

@@ -22,6 +22,13 @@ import {
 const app = express();
 const port = process.env.PORT || 3000;
 
+// Trust the configured number of reverse-proxy hops (default 1 on Render) so
+// req.ip resolves the real client IP for rate limiting rather than the proxy IP.
+const trustProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS ?? "1", 10);
+if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) {
+  app.set("trust proxy", trustProxyHops);
+}
+
 // Enable credentials with an explicit origin so browsers accept and return HttpOnly auth cookies.
 app.use(
   cors({

@@ -14,7 +14,9 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        // Use explicit IPv4 loopback to avoid Windows localhost (::1 vs 127.0.0.1)
+        // first-request ECONNRESET/ECONNREFUSED proxy hiccups.
+        target: 'http://127.0.0.1:3000',
         changeOrigin: true,
       },
     },

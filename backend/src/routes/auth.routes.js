@@ -51,6 +51,13 @@ const resetPasswordLimiter = createRateLimiter({
   message: "Too many password reset attempts. Please try again later.",
 });
 
+const deleteAccountLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MINUTES_MS,
+  maxRequests: 10,
+  message: "Too many account deletion attempts. Please try again later.",
+  keyGenerator: (req) => req.user?.id || req.ip || "unknown",
+});
+
 // Public credential endpoints validate and normalize request bodies with Zod.
 router.post(
   "/register",
@@ -91,6 +98,7 @@ router.get("/me", authenticate, getMe);
 router.delete(
   "/account",
   authenticate,
+  deleteAccountLimiter,
   validateRequest(deleteAccountSchema),
   deleteAccount,
 );
