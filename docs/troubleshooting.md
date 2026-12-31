@@ -170,7 +170,59 @@ _No issues recorded yet._
 
 ### Quiz Generation
 
-_No issues recorded yet._
+#### QUIZ-GEN-001: Quiz generation latency caused by unbounded Gemini thinking overhead, 30s timeout retries, and fixed 4500-token context
+
+1. **Issue ID:** `QUIZ-GEN-001`
+2. **Feature:** AI Features — Quiz Generation (`POST /api/quizzes/generate`)
+3. **Problem:** Triggering `POST /api/quizzes/generate` from the frontend UI took noticeably too long to complete.
+4. **Error Message:** No error thrown on the happy path; excessive end-to-end request duration observed during quiz generation using the default LLM configuration (`gemini-3-flash-preview`).
+5. **Location:**
+   - [backend/src/providers/gemini.provider.js](../backend/src/providers/gemini.provider.js) (`withRetry`, `generateStructuredJson`)
+   - [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js) (`generateQuizQuestions`, `generateQuizFromDocument`)
+   - [backend/src/services/quiz/promptConfig.js](../backend/src/services/quiz/promptConfig.js) (`buildQuizGenerationPrompt`)
+   - [backend/src/config/rag.js](../backend/src/config/rag.js) (`DEFAULT_LLM_MODEL = "gemini-3-flash-preview"`)
+   - Endpoint: `POST /api/quizzes/generate`
+6. **Root Cause:**
+   - `generateStructuredJson` invoked `gemini-3-flash-preview` without a `thinkingConfig`, allowing default internal chain-of-thought reasoning to emit large volumes of thinking tokens before generating the structured JSON array of 10–30 questions.
+   - `generateStructuredJson` reused `embeddingTimeoutMs` (`30_000` ms) and `embeddingMaxRetries` (`3`) inside `withRetry`, causing slow structured generations exceeding 30s to abort with `TimeoutError` and retry up to 3 additional times from scratch.
+   - `generateQuizFromDocument` always applied the full `4500`-token `DEFAULT_QUIZ_CONTEXT_TOKEN_BUDGET` regardless of quiz length (10–30 questions), and prompts allowed multi-sentence explanations.
+7. **Solution:**
+   - Updated `withRetry` and `generateStructuredJson` in [backend/src/providers/gemini.provider.js](../backend/src/providers/gemini.provider.js) to accept optional `thinkingConfig`, raise default structured-JSON `timeoutMs` to `Math.max(embeddingTimeoutMs, 60_000)`, and bound structured generation retries via `maxRetries = 1` (leaving embedding retry behavior untouched).
+   - Added `resolveQuizThinkingConfig(model, difficulty)` in [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js) to pass `{ thinkingLevel: "minimal" }` (`"low"` for `hard`) on `gemini-3*` models and `{ thinkingBudget: 0 }` (`512` for `hard`) on `gemini-2.5*` models, and passed `maxRetries: 1` with `DEFAULT_QUIZ_GENERATION_TIMEOUT_MS = 60_000`.
+   - Scaled the default quiz context budget in [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js) by question count when neither caller nor `QUIZ_CONTEXT_TOKEN_BUDGET` overrides it (`2400` for `10`, `3000` for `15`, `3600` for `20`, `4500` for `25`–`30`).
+   - Tightened explanation brevity guidance in [backend/src/services/quiz/promptConfig.js](../backend/src/services/quiz/promptConfig.js) (`one brief sentence (max ~25 words)`).
+8. **Files Changed:**
+   - [backend/src/providers/gemini.provider.js](../backend/src/providers/gemini.provider.js)
+   - [backend/src/services/quiz/quizGeneration.service.js](../backend/src/services/quiz/quizGeneration.service.js)
+   - [backend/src/services/quiz/promptConfig.js](../backend/src/services/quiz/promptConfig.js)
+   - [backend/test/gemini-provider.test.js](../backend/test/gemini-provider.test.js)
+   - [backend/test/quiz-generation.test.js](../backend/test/quiz-generation.test.js)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\backend test`: `205` of `205` unit/integration tests passed (`0` failed, `0` skipped) using mocked Gemini SDK clients, including `resolveQuizThinkingConfig` and `generateStructuredJson` `thinkingConfig`/`maxRetries` tests.
+   - Live browser timing against restarted Express + real Gemini API: Verification pending (requires restarting local backend server and generating a live quiz).
+10. **Learning:**
+    - Structured JSON extraction/generation workloads on reasoning-capable Gemini models (`gemini-3*`, `gemini-2.5*`) should explicitly set low/minimal `thinkingConfig` and separate LLM timeouts/retry bounds from embedding defaults (`embeddingTimeoutMs` / `embeddingMaxRetries`) so long reasoning does not stall responses or trigger repeated 30s timeout loops.
+
+### Flashcards
+
+#### FC-VAL-001: Circular ESM import threw `ReferenceError: Cannot access 'FLASHCARD_COUNTS' before initialization`
+
+1. **Issue ID:** `FC-VAL-001`
+2. **Feature:** AI Features — Flashcards Validation (`flashcard.schema.js`)
+3. **Problem:** Running the Flashcards Phase 3 tests failed immediately on module import before any test executed.
+4. **Error Message:** `ReferenceError: Cannot access 'FLASHCARD_COUNTS' before initialization` at `backend/src/validation/flashcard.schema.js:16:38`.
+5. **Location:**
+   - [backend/src/validation/flashcard.schema.js](../backend/src/validation/flashcard.schema.js)
+   - [backend/src/services/flashcards/flashcardGeneration.service.js](../backend/src/services/flashcards/flashcardGeneration.service.js)
+6. **Root Cause:** `flashcard.schema.js` imported `FLASHCARD_COUNTS` from `flashcardGeneration.service.js`, while `flashcardGeneration.service.js` imported `validateGeneratedFlashcardsPayload` from `flashcard.schema.js`, creating an ESM circular dependency evaluated in the Temporal Dead Zone.
+7. **Solution:** Moved `export const FLASHCARD_COUNTS = Object.freeze([10, 15, 20, 30]);` into [backend/src/validation/flashcard.schema.js](../backend/src/validation/flashcard.schema.js) and re-exported `FLASHCARD_COUNTS` from [backend/src/services/flashcards/flashcardGeneration.service.js](../backend/src/services/flashcards/flashcardGeneration.service.js) to break the cycle while keeping existing imports intact.
+8. **Files Changed:**
+   - [backend/src/validation/flashcard.schema.js](../backend/src/validation/flashcard.schema.js)
+   - [backend/src/services/flashcards/flashcardGeneration.service.js](../backend/src/services/flashcards/flashcardGeneration.service.js)
+9. **Verification:**
+   - Executed `node --test studyHelp\backend\test\flashcard-generation.test.js studyHelp\backend\test\flashcard-validation.test.js --test-reporter=spec`: `7` of `7` tests passed (`0` failed, `0` skipped).
+10. **Learning:**
+    - Keep shared domain constants (like allowed counts) in leaf schema/config modules rather than importing them back from service modules that depend on those schemas.
 
 ---
 
@@ -257,6 +309,23 @@ _No issues recorded yet._
 10. **Learning:**
     - Reusable dialog/modal components must never put callback props like `onClose` into a focus-restoration `useEffect` dependency array; keep the latest callback in a `useRef` and focus the dialog container only when an autofocused child does not already own focus.
 
+#### UI-COURSE-MISST-001: MissT Tutor sidebar and duplicate `source-pills` rendered inside Study Session Quizzes and Flashcards tabs
+
+1. **Issue ID:** `UI-COURSE-MISST-001`
+2. **Feature:** Frontend — Study Session Workspace (`/courses/:courseId/quizzes`, `/courses/:courseId/flashcards`)
+3. **Problem:** Opening Quizzes or Flashcards inside a Study Session displayed the MissT Tutor right sidebar, the `Hide/Show MissT Tutor` toggle, and the duplicate `source-pills` strip beside the Quiz/Flashcard studios, squeezing both views.
+4. **Error Message:** Unexpected layout behaviour: split-pane `<MissTAIPanel />` remained visible on `quizzes` and `flashcards` child routes of `CourseShell`.
+5. **Location:**
+   - [frontend/src/components/notewise/course-pages.jsx](../frontend/src/components/notewise/course-pages.jsx) (`CourseShell`)
+6. **Root Cause:** `CourseShell` rendered the `course-split` grid, `source-pills`, and `<MissTAIPanel />` unconditionally for every nested route under `/courses/:courseId/*`.
+7. **Solution:** Added `isFullWidthTab = activeTab === 'quizzes' || activeTab === 'flashcards'` in [frontend/src/components/notewise/course-pages.jsx](../frontend/src/components/notewise/course-pages.jsx) to hide the `Hide/Show MissT Tutor` button, `source-pills`, and `<MissTAIPanel />` on those two tabs while rendering them full width. `Original Document` and `AI Notes` tabs keep MissT Tutor unchanged.
+8. **Files Changed:**
+   - [frontend/src/components/notewise/course-pages.jsx](../frontend/src/components/notewise/course-pages.jsx)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors; existing `eslint-plugin-react` React-version warning only) and `npm --prefix studyHelp\frontend run build` (`vite build` succeeded, `2730` modules transformed in `1m 29s`).
+10. **Learning:**
+    - Layout shells hosting mixed workspace modes (document reading vs. standalone tools like Quizzes/Flashcards) should gate auxiliary panels explicitly by active tab instead of assuming every child route wants a split-pane view.
+
 ---
 
 ## Backend
@@ -271,7 +340,73 @@ _No issues recorded yet._
 
 ### Database
 
-_No issues recorded yet. (See [AUTH-REG-001](#auth-reg-001-database-error-wrapper-masked-postgresql-unique-violation-code-23505) under Authentication > Registration for PostgreSQL `query()` error-code preservation in `database.js`.)_
+_(See also [AUTH-REG-001](#auth-reg-001-database-error-wrapper-masked-postgresql-unique-violation-code-23505) under Authentication > Registration for PostgreSQL `query()` error-code preservation in `database.js`.)_
+
+#### SESSION-ISO-001: Quizzes and Flashcards overlapped across multiple Study Sessions for the same user
+
+1. **Issue ID:** `SESSION-ISO-001`
+2. **Feature:** Quizzes, Flashcards & Study Sessions (Backend + Frontend + PostgreSQL)
+3. **Problem:** When one user had two Study Sessions (including sharing the same uploaded PDF via `study_session_documents`), switching sessions still displayed quizzes and flashcard decks generated in the other session.
+4. **Error Message:** Unexpected cross-session visibility behaviour (no thrown error): session-scoped queries returned all records for `(user_id, document_id)` or `user_id`.
+5. **Location:**
+   - [supabase/migrations/20261230153000_add_study_session_isolation.sql](../supabase/migrations/20261230153000_add_study_session_isolation.sql)
+   - [backend/src/repositories/quiz.repository.js](../backend/src/repositories/quiz.repository.js)
+   - [backend/src/repositories/flashcard.repository.js](../backend/src/repositories/flashcard.repository.js)
+   - [backend/src/services/quiz/quiz.service.js](../backend/src/services/quiz/quiz.service.js)
+   - [backend/src/services/flashcards/flashcard.service.js](../backend/src/services/flashcards/flashcard.service.js)
+   - [backend/src/controllers/quiz.controller.js](../backend/src/controllers/quiz.controller.js)
+   - [backend/src/controllers/flashcard.controller.js](../backend/src/controllers/flashcard.controller.js)
+   - [frontend/src/components/notewise/shared.jsx](../frontend/src/components/notewise/shared.jsx)
+   - [frontend/src/components/notewise/quizzes-page.jsx](../frontend/src/components/notewise/quizzes-page.jsx)
+   - [frontend/src/components/notewise/flashcards-page.jsx](../frontend/src/components/notewise/flashcards-page.jsx)
+6. **Root Cause:** `public.quizzes` and `public.flashcard_decks` had no `study_session_id` foreign key, and sidebar navigation links in `shared.jsx` always pointed to global `/quizzes` and `/flashcards`.
+7. **Solution:**
+   - Added additive migration [supabase/migrations/20261230153000_add_study_session_isolation.sql](../supabase/migrations/20261230153000_add_study_session_isolation.sql) adding `UNIQUE (user_id, id)` on `study_sessions`, nullable `study_session_id` on `quizzes` and `flashcard_decks` (`ON DELETE CASCADE`), and session-scoped indexes while preserving legacy `NULL` records.
+   - Updated Quiz and Flashcard generation/list/history APIs to accept optional `studySessionId`, validate session ownership (`404`) and `study_session_documents` membership (`400`), persist `study_session_id`, and filter SQL queries when provided.
+   - Updated sidebar links in `shared.jsx` to route to `/courses/:courseId/quizzes` and `/courses/:courseId/flashcards` when inside a study session, and forwarded `studySessionId` from both frontend pages.
+8. **Files Changed:**
+   - [supabase/migrations/20261230153000_add_study_session_isolation.sql](../supabase/migrations/20261230153000_add_study_session_isolation.sql)
+   - [backend/src/validation/quiz.schema.js](../backend/src/validation/quiz.schema.js)
+   - [backend/src/validation/flashcard.schema.js](../backend/src/validation/flashcard.schema.js)
+   - [backend/src/repositories/quiz.repository.js](../backend/src/repositories/quiz.repository.js)
+   - [backend/src/repositories/flashcard.repository.js](../backend/src/repositories/flashcard.repository.js)
+   - [backend/src/services/quiz/quiz.service.js](../backend/src/services/quiz/quiz.service.js)
+   - [backend/src/services/flashcards/flashcard.service.js](../backend/src/services/flashcards/flashcard.service.js)
+   - [backend/src/controllers/quiz.controller.js](../backend/src/controllers/quiz.controller.js)
+   - [backend/src/controllers/flashcard.controller.js](../backend/src/controllers/flashcard.controller.js)
+   - [backend/test/session-isolation.test.js](../backend/test/session-isolation.test.js)
+   - [frontend/src/components/notewise/shared.jsx](../frontend/src/components/notewise/shared.jsx)
+   - [frontend/src/lib/quiz-api.js](../frontend/src/lib/quiz-api.js)
+   - [frontend/src/components/notewise/quizzes-page.jsx](../frontend/src/components/notewise/quizzes-page.jsx)
+   - [frontend/src/lib/flashcard-api.js](../frontend/src/lib/flashcard-api.js)
+   - [frontend/src/components/notewise/flashcards-page.jsx](../frontend/src/components/notewise/flashcards-page.jsx)
+9. **Verification:**
+   - Executed `npm --prefix studyHelp\backend test`: `217` of `217` tests passed (`0` failed, `0` skipped), including [backend/test/session-isolation.test.js](../backend/test/session-isolation.test.js).
+   - Executed `node --test studyHelp\frontend\test\flashcard-api.test.js studyHelp\frontend\test\quiz-api.test.js --test-reporter=spec`: `6` of `6` passed.
+   - Executed `npm --prefix studyHelp\frontend run lint` (`0` errors) and `npm --prefix studyHelp\frontend run build` (`vite build` succeeded, `2730` modules transformed).
+   - Live Supabase verification requires applying the migration (see `DB-MIG-42703` below).
+10. **Learning:**
+    - When a PDF can belong to multiple sessions via a join table (`study_session_documents`), document-level filtering is insufficient; resources created inside a session need an explicit `study_session_id` column and session-scoped SQL filters.
+
+#### DB-MIG-42703: HTTP `500` with PostgreSQL error `42703` (`undefined_column`) on `/api/flashcards` and `/quiz-history`
+
+1. **Issue ID:** `DB-MIG-42703`
+2. **Feature:** Backend — Quizzes & Flashcards (`GET /api/documents/:documentId/quiz-history`, `GET /api/flashcards`)
+3. **Problem:** After deploying/running the updated session-isolation backend code, live requests to `GET /api/documents/90e896e9-0e80-4b78-b3aa-e62d0dd486a9/quiz-history` and `GET /api/flashcards` returned HTTP `500`.
+4. **Error Message:**
+   - `Unhandled request error: { method: 'GET', path: '/api/documents/90e896e9-0e80-4b78-b3aa-e62d0dd486a9/quiz-history', code: '42703', statusCode: undefined, message: 'Database query failed.' }`
+   - `Unhandled request error: { method: 'GET', path: '/api/flashcards', code: '42703', statusCode: undefined, message: 'Database query failed.' }`
+5. **Location:**
+   - [backend/src/repositories/quiz.repository.js](../backend/src/repositories/quiz.repository.js)
+   - [backend/src/repositories/flashcard.repository.js](../backend/src/repositories/flashcard.repository.js)
+   - [supabase/migrations/20261230153000_add_study_session_isolation.sql](../supabase/migrations/20261230153000_add_study_session_isolation.sql)
+   - Database tables: `public.quizzes`, `public.flashcard_decks`
+6. **Root Cause:** PostgreSQL error code `42703` (`undefined_column`) occurred because the updated SQL queries select `study_session_id`, while the additive migration [20261230153000_add_study_session_isolation.sql](../supabase/migrations/20261230153000_add_study_session_isolation.sql) had not yet been applied in the Supabase PostgreSQL database.
+7. **Solution:** Run [supabase/migrations/20261230153000_add_study_session_isolation.sql](../supabase/migrations/20261230153000_add_study_session_isolation.sql) in the Supabase SQL Editor (preserving all existing rows with `study_session_id = NULL`).
+8. **Files Changed:** None (manual database migration execution required outside code).
+9. **Verification:** Verification pending (requires developer to execute the SQL migration in Supabase Dashboard and refresh the frontend).
+10. **Learning:**
+    - PostgreSQL error `42703` immediately signals a code-vs-schema mismatch (`undefined_column`), distinct from `42P01` (`undefined_table`). Always apply new additive SQL migrations before testing backend queries that select newly added columns.
 
 ### Configuration
 

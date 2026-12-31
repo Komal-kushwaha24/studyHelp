@@ -190,6 +190,7 @@ function TopbarSearch({ onOpenPalette }) {
 
 export function Workspace({ children }) {
   const { pathname: path } = useLocation()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const {
     documentSessions,
@@ -214,8 +215,14 @@ export function Workspace({ children }) {
     path.startsWith('/misst-ai/') ||
     path === '/tutor' ||
     path.startsWith('/tutor/')
-  const isQuizzesPath = path === '/quizzes' || path.startsWith('/quizzes/')
-  const isFlashcardsPath = path === '/flashcards' || path.startsWith('/flashcards/')
+  const isQuizzesPath =
+    path === '/quizzes' ||
+    path.startsWith('/quizzes/') ||
+    /^\/courses\/[^/]+\/quizzes(?:\/|$)/.test(path)
+  const isFlashcardsPath =
+    path === '/flashcards' ||
+    path.startsWith('/flashcards/') ||
+    /^\/courses\/[^/]+\/flashcards(?:\/|$)/.test(path)
 
   const safeStudySessions = useMemo(
     () => (Array.isArray(studySessions) ? studySessions.filter(Boolean) : []),
@@ -227,9 +234,41 @@ export function Workspace({ children }) {
   )
 
   const courseMatch = path.match(/^\/courses\/([^/]+)/)
-  const matchedCourseId = courseMatch?.[1] ? decodeURIComponent(courseMatch[1]) : undefined
-  const activeCourseId = safeStudySessions.some((s) => s.id === matchedCourseId)
-    ? matchedCourseId
+  const querySessionId = searchParams.get('session') || ''
+  const sessionStorageKey = user?.id ? `studyhelp-active-session:${user.id}` : ''
+  const explicitCourseId = courseMatch?.[1]
+    ? decodeURIComponent(courseMatch[1])
+    : (isQuizzesPath || isFlashcardsPath) && querySessionId
+      ? querySessionId
+      : undefined
+  const [rememberedSession, setRememberedSession] = useState({ key: '', id: '' })
+
+  // Persist the most recently opened study session per user so Recents keeps
+  // highlighting it in pale green even on /dashboard.
+  useEffect(() => {
+    if (!sessionStorageKey || !explicitCourseId) return
+    try {
+      window.localStorage.setItem(sessionStorageKey, explicitCourseId)
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [sessionStorageKey, explicitCourseId])
+
+  const storedCourseId = (() => {
+    if (explicitCourseId) return explicitCourseId
+    if (rememberedSession.key === sessionStorageKey && rememberedSession.id) {
+      return rememberedSession.id
+    }
+    if (!sessionStorageKey) return undefined
+    try {
+      return window.localStorage.getItem(sessionStorageKey) || undefined
+    } catch {
+      return undefined
+    }
+  })()
+
+  const activeCourseId = safeStudySessions.some((s) => s.id === storedCourseId)
+    ? storedCourseId
     : undefined
 
   const nav = [
@@ -241,8 +280,18 @@ export function Workspace({ children }) {
       label: 'Study Session',
       icon: Sparkles,
     },
-    { key: 'quizzes', href: '/quizzes', label: 'Quizzes', icon: Target },
-    { key: 'flashcards', href: '/flashcards', label: 'Flashcards', icon: Layers3 },
+    {
+      key: 'quizzes',
+      href: activeCourseId ? `/courses/${encodeURIComponent(activeCourseId)}/quizzes` : '/quizzes',
+      label: 'Quizzes',
+      icon: Target,
+    },
+    {
+      key: 'flashcards',
+      href: activeCourseId ? `/courses/${encodeURIComponent(activeCourseId)}/flashcards` : '/flashcards',
+      label: 'Flashcards',
+      icon: Layers3,
+    },
     { key: 'analytics', href: '/analytics', label: 'Progress', icon: ChartNoAxesCombined },
   ]
 
@@ -455,12 +504,29 @@ export function Workspace({ children }) {
                 const hasNotes = docActivity?.notesStatus === 'generated'
                 const activityCount = msgCount + (hasNotes ? 1 : 0)
 
+                const isCurrentSession = activeCourseId === sessionItem.id
+
                 return (
                   <Link
                     key={sessionItem.id}
                     to={`/courses/${encodeURIComponent(sessionItem.id)}/original`}
-                    className={`side-link between ${activeCourseId === sessionItem.id ? 'active' : ''}`}
+                    className={`side-link between ${isCurrentSession ? 'active' : ''}`}
+                    aria-current={isCurrentSession ? 'page' : undefined}
+                    style={
+                      isCurrentSession
+                        ? {
+                            background: 'var(--green-bg)',
+                            color: 'var(--green)',
+                            fontWeight: 700,
+                            borderLeft: '3px solid var(--green)',
+                            paddingLeft: 9,
+                          }
+                        : undefined
+                    }
                     onClick={() => {
+                      if (sessionStorageKey) {
+                        setRememberedSession({ key: sessionStorageKey, id: sessionItem.id })
+                      }
                       if (primaryDoc) {
                         setActiveDocumentId?.(primaryDoc.id)
                       }
@@ -476,14 +542,27 @@ export function Workspace({ children }) {
                       <FileText size={14} style={{ flexShrink: 0 }} />
                       <span className="truncate">{sessionTitle}</span>
                     </span>
-                    {activityCount > 0 && (
-                      <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
-                        {hasNotes && msgCount > 0
-                          ? `Notes · ${msgCount}`
-                          : hasNotes
-                            ? 'Notes'
-                            : `${msgCount} chat`}
-                      </span>
+                    {isCurrentSession ? (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: 'var(--green)',
+                          flexShrink: 0,
+                        }}
+                      />
+                    ) : (
+                      activityCount > 0 && (
+                        <span className="tiny muted" style={{ fontSize: 10, flexShrink: 0 }}>
+                          {hasNotes && msgCount > 0
+                            ? `Notes · ${msgCount}`
+                            : hasNotes
+                              ? 'Notes'
+                              : `${msgCount} chat`}
+                        </span>
+                      )
                     )}
                   </Link>
                 )

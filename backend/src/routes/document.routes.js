@@ -18,6 +18,7 @@ import {
   reprocessDocument,
   retryDocument,
 } from "../controllers/ragIngestion.controller.js";
+import { getDocumentQuizHistory } from "../controllers/quiz.controller.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { uploadSinglePdf } from "../middleware/upload.js";
@@ -32,6 +33,7 @@ import {
   updateNotesBodySchema,
   updateNotesParamSchema,
 } from "../validation/notes.schema.js";
+import { documentIdParamForQuizSchema } from "../validation/quiz.schema.js";
 
 const router = Router();
 
@@ -117,6 +119,12 @@ router.patch(
   validateRequest(updateNotesParamSchema, "params"),
   validateRequest(updateNotesBodySchema),
   updateNotes,
+);
+
+router.get(
+  "/:documentId/quiz-history",
+  validateRequest(documentIdParamForQuizSchema, "params"),
+  getDocumentQuizHistory,
 );
 
 router.get(

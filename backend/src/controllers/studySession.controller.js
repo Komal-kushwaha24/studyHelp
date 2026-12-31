@@ -1,4 +1,12 @@
 import { query, withTransaction } from "../config/database.js";
+import {
+  STUDY_MATERIALS_BUCKET,
+  getSupabaseClient,
+} from "../config/supabase.js";
+import {
+  STORAGE_REMOVE_BATCH_SIZE,
+  removeUserStorageFilesInBatches,
+} from "../utils/storageCleanup.js";
 
 const SESSION_WITH_DOCS_SELECT = `
   SELECT
@@ -284,23 +292,106 @@ export function createUpdateStudySessionController({
 
 /**
  * Create the Express handler for DELETE /api/study-sessions/:id.
- * Deletes only the session and its link rows; uploaded PDFs remain safe in /documents.
+ * Deletes the owned study session (letting PostgreSQL ON DELETE CASCADE remove
+ * study_session_documents, session-linked quizzes, and flashcard decks), then
+ * removes only orphan PDFs that are no longer linked to ANY other study session
+ * from Supabase Storage and public.documents inside the same transaction.
+ *
+ * If Supabase Storage deletion fails, the transaction rolls back so the
+ * session and remaining document metadata stay intact for a safe, idempotent retry.
  */
-export function createDeleteStudySessionController({ executeQuery = query } = {}) {
+export function createDeleteStudySessionController({
+  runInTransaction = withTransaction,
+  getStorageClient = getSupabaseClient,
+  bucketName = STUDY_MATERIALS_BUCKET,
+  storageRemoveBatchSize = STORAGE_REMOVE_BATCH_SIZE,
+} = {}) {
   return async function deleteStudySession(req, res, next) {
     try {
       const userId = getAuthenticatedUserId(req, res);
       if (!userId) return undefined;
 
-      const rows = await executeQuery(
-        `DELETE FROM study_sessions
-         WHERE id = $1
-           AND user_id = $2
-         RETURNING id`,
-        [req.params.id, userId],
-      );
+      const sessionId = req.params.id;
+      const result = await runInTransaction(async (txQuery) => {
+        const sessionRows = await txQuery(
+          `SELECT id
+           FROM study_sessions
+           WHERE id = $1
+             AND user_id = $2`,
+          [sessionId, userId],
+        );
 
-      if (rows.length === 0) {
+        if (sessionRows.length === 0) {
+          return null;
+        }
+
+        // Collect all PDF IDs currently linked to this session before deletion.
+        const linkedRows = await txQuery(
+          `SELECT document_id
+           FROM study_session_documents
+           WHERE study_session_id = $1`,
+          [sessionId],
+        );
+        const linkedDocumentIds = [
+          ...new Set(linkedRows.map((row) => row.document_id).filter(Boolean)),
+        ];
+
+        // Delete the study session. Existing FK ON DELETE CASCADE constraints
+        // remove study_session_documents, session-linked quizzes, and flashcard decks.
+        const deletedRows = await txQuery(
+          `DELETE FROM study_sessions
+           WHERE id = $1
+             AND user_id = $2
+           RETURNING id`,
+          [sessionId, userId],
+        );
+
+        if (deletedRows.length === 0) {
+          return null;
+        }
+
+        if (linkedDocumentIds.length === 0) {
+          return {
+            deletedOrphanDocumentCount: 0,
+            preservedSharedDocumentCount: 0,
+          };
+        }
+
+        // Identify only documents owned by this user that are now unlinked from
+        // every study session. Shared PDFs stay preserved in Storage and DB.
+        const orphanDocs = await txQuery(
+          `SELECT d.id, d.storage_path
+           FROM documents AS d
+           WHERE d.user_id = $1
+             AND d.id = ANY($2::uuid[])
+             AND NOT EXISTS (
+               SELECT 1
+               FROM study_session_documents AS ssd
+               WHERE ssd.document_id = d.id
+             )`,
+          [userId, linkedDocumentIds],
+        );
+
+        if (orphanDocs.length > 0) {
+          const storageBucket = getStorageClient().storage.from(bucketName);
+          await removeUserStorageFilesInBatches({
+            docs: orphanDocs,
+            userId,
+            storageBucket,
+            executeDeleteQuery: txQuery,
+            batchSize: storageRemoveBatchSize,
+            errorPrefix: "Failed to remove orphan PDF files from storage",
+          });
+        }
+
+        return {
+          deletedOrphanDocumentCount: orphanDocs.length,
+          preservedSharedDocumentCount:
+            linkedDocumentIds.length - orphanDocs.length,
+        };
+      });
+
+      if (!result) {
         return res.status(404).json({
           success: false,
           message: "Study session not found.",
@@ -310,6 +401,7 @@ export function createDeleteStudySessionController({ executeQuery = query } = {}
       return res.status(200).json({
         success: true,
         message: "Study session deleted successfully.",
+        ...result,
       });
     } catch (error) {
       return next(error);
@@ -464,6 +556,38 @@ export function createDetachDocumentFromStudySessionController({
   };
 }
 
+export function createGetDashboardStatsController({ executeQuery = query } = {}) {
+  return async function getDashboardStats(req, res, next) {
+    try {
+      const userId = getAuthenticatedUserId(req, res);
+      if (!userId) return undefined;
+
+      const rows = await executeQuery(
+        `SELECT
+           (SELECT COUNT(*)::int FROM public.study_sessions WHERE user_id = $1) AS study_session_count,
+           (SELECT COUNT(*)::int FROM public.documents WHERE user_id = $1) AS document_count,
+           (SELECT COUNT(*)::int FROM public.quizzes WHERE user_id = $1) AS quiz_count,
+           (SELECT COUNT(*)::int FROM public.flashcard_decks WHERE user_id = $1) AS flashcard_deck_count`,
+        [userId],
+      );
+
+      const row = rows[0] ?? {};
+      return res.status(200).json({
+        success: true,
+        stats: {
+          studySessionCount: Number(row.study_session_count ?? 0),
+          documentCount: Number(row.document_count ?? 0),
+          quizCount: Number(row.quiz_count ?? 0),
+          flashcardDeckCount: Number(row.flashcard_deck_count ?? 0),
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export const getDashboardStats = createGetDashboardStatsController();
 export const listStudySessions = createListStudySessionsController();
 export const createStudySession = createCreateStudySessionController();
 export const getStudySession = createGetStudySessionController();

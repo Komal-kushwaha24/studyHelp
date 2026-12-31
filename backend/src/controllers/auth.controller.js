@@ -7,6 +7,10 @@ import {
 import { sendPasswordResetEmail } from "../utils/mailer.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import {
+  STORAGE_REMOVE_BATCH_SIZE,
+  removeUserStorageFilesInBatches,
+} from "../utils/storageCleanup.js";
+import {
   ACCESS_TOKEN_TTL_SECONDS,
   PASSWORD_RESET_TOKEN_TTL_MS,
   REFRESH_COOKIE_NAME,
@@ -725,57 +729,6 @@ export function createResetPasswordController({
 }
 
 export const resetPassword = createResetPasswordController();
-
-const STORAGE_REMOVE_BATCH_SIZE = 100;
-
-/**
- * Remove a user's PDF objects from Supabase Storage in bounded batches and
- * prune each successfully deleted batch's metadata rows immediately so retries
- * after a later batch failure never leave dangling references.
- */
-async function removeUserStorageFilesInBatches({
-  docs,
-  userId,
-  storageBucket,
-  executeDeleteQuery,
-  batchSize,
-}) {
-  if (!Array.isArray(docs) || docs.length === 0) {
-    return;
-  }
-
-  const expectedPrefix = `${userId}/`;
-  for (const doc of docs) {
-    if (
-      typeof doc?.storage_path !== "string" ||
-      !doc.storage_path.startsWith(expectedPrefix)
-    ) {
-      throw new Error("Refused to delete storage path outside user prefix.");
-    }
-  }
-
-  for (let start = 0; start < docs.length; start += batchSize) {
-    const batch = docs.slice(start, start + batchSize);
-    const batchPaths = batch.map((item) => item.storage_path);
-    const batchIds = batch.map((item) => item.id);
-
-    const { error: removeError } = await storageBucket.remove(batchPaths);
-    if (removeError) {
-      const storageError = new Error(
-        `Failed to delete user files from storage${removeError.message ? `: ${removeError.message}` : "."}`,
-      );
-      storageError.statusCode = removeError.statusCode;
-      throw storageError;
-    }
-
-    await executeDeleteQuery(
-      `DELETE FROM documents
-       WHERE user_id = $1
-         AND id = ANY($2::uuid[])`,
-      [userId, batchIds],
-    );
-  }
-}
 
 /**
  * Create the Express handler for DELETE /api/auth/account.

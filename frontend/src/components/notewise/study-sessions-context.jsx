@@ -118,8 +118,8 @@ export function StudySessionsProvider({ children }) {
 
   const deleteStudySession = useCallback(
     async (sessionId) => {
-      await deleteStudySessionRequest(authFetch, sessionId)
-      if (!currentUserId) return
+      const response = await deleteStudySessionRequest(authFetch, sessionId)
+      if (!currentUserId) return response
       setSessionState((prev) => ({
         userId: currentUserId,
         sessions:
@@ -128,6 +128,7 @@ export function StudySessionsProvider({ children }) {
             : [],
         error: '',
       }))
+      return response
     },
     [authFetch, currentUserId],
   )

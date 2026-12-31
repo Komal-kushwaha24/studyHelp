@@ -358,3 +358,47 @@ test("generateGroundedAnswer handles STOP, MAX_TOKENS, SAFETY/RECITATION/BLOCKLI
     );
   }
 });
+
+test("generateStructuredJson forwards thinkingConfig and bounds transient retries with maxRetries", async () => {
+  let attempts = 0;
+  let capturedConfig = null;
+  const provider = createGeminiProvider({
+    apiKey: "test-key",
+    config: {
+      embeddingModel: "gemini-embedding-001",
+      embeddingDimensions: 1536,
+      embeddingBatchSize: 16,
+      embeddingTimeoutMs: 5000,
+      embeddingMaxRetries: 3,
+      embeddingBaseDelayMs: 1,
+      llmModel: "gemini-3-flash-preview",
+    },
+    sleep: async () => {},
+    createClient: () => ({
+      models: {
+        async generateContent(params) {
+          attempts += 1;
+          capturedConfig = params.config;
+          const err = new Error("timed out");
+          err.name = "TimeoutError";
+          throw err;
+        },
+      },
+    }),
+  });
+
+  await assert.rejects(
+    () =>
+      provider.generateStructuredJson({
+        systemInstruction: "Generate JSON.",
+        contents: [{ role: "user", parts: [{ text: "Context" }] }],
+        thinkingConfig: { thinkingLevel: "minimal" },
+        maxRetries: 1,
+      }),
+    (err) => err instanceof GeminiApiError && err.code === "GEMINI_TIMEOUT",
+  );
+
+  // maxRetries = 1 means initial call + 1 retry = 2 attempts instead of 4
+  assert.equal(attempts, 2);
+  assert.deepEqual(capturedConfig.thinkingConfig, { thinkingLevel: "minimal" });
+});

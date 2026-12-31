@@ -223,15 +223,16 @@ export function createGeminiProvider({
     return cachedClient;
   }
 
-  async function withRetry(operationLabel, fn) {
+  async function withRetry(operationLabel, fn, maxRetries = embeddingMaxRetries) {
     let lastError = null;
-    for (let attempt = 0; attempt <= embeddingMaxRetries; attempt += 1) {
+    const boundedRetries = Math.max(0, maxRetries);
+    for (let attempt = 0; attempt <= boundedRetries; attempt += 1) {
       try {
         return await fn();
       } catch (error) {
         const safeError = toSafeGeminiError(error, operationLabel);
         lastError = safeError;
-        if (!safeError.retryable || attempt === embeddingMaxRetries) {
+        if (!safeError.retryable || attempt === boundedRetries) {
           throw safeError;
         }
         const delayMs = computeRetryDelayMs(attempt, embeddingBaseDelayMs, randomFn);
@@ -472,11 +473,93 @@ export function createGeminiProvider({
     };
   }
 
+  /**
+   * Generate a structured JSON payload via Gemini using native JSON mode
+   * (`responseMimeType: "application/json"`) and optional `responseJsonSchema`.
+   * Captures SDK `usageMetadata` when returned without inventing counts.
+   */
+  async function generateStructuredJson({
+    systemInstruction,
+    contents,
+    responseJsonSchema,
+    model = llmModel,
+    temperature = 0.2,
+    maxOutputTokens = 8192,
+    timeoutMs = Math.max(embeddingTimeoutMs, 60_000),
+    maxRetries = 1,
+    thinkingConfig,
+  }) {
+    if (typeof systemInstruction !== "string" || systemInstruction.trim() === "") {
+      throw new TypeError("systemInstruction must be a non-empty string.");
+    }
+    if (!Array.isArray(contents) || contents.length === 0) {
+      throw new TypeError("contents must be a non-empty array.");
+    }
+
+    const client = getClient();
+    const response = await withRetry(
+      "Gemini structured JSON generation request",
+      () =>
+        client.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            temperature,
+            maxOutputTokens,
+            responseMimeType: "application/json",
+            ...(responseJsonSchema ? { responseJsonSchema } : {}),
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+            abortSignal: AbortSignal.timeout(timeoutMs),
+          },
+        }),
+      maxRetries,
+    );
+
+    const text = typeof response?.text === "string" ? response.text.trim() : "";
+    if (!text) {
+      throw new GeminiApiError("Gemini returned an empty structured response.", {
+        code: "GEMINI_EMPTY_RESPONSE",
+        statusCode: 502,
+        retryable: false,
+      });
+    }
+
+    const rawUsage = response?.usageMetadata;
+    const usageMetadata =
+      rawUsage && typeof rawUsage === "object"
+        ? {
+            inputTokens:
+              typeof rawUsage.promptTokenCount === "number" &&
+              Number.isFinite(rawUsage.promptTokenCount)
+                ? rawUsage.promptTokenCount
+                : null,
+            outputTokens:
+              typeof rawUsage.candidatesTokenCount === "number" &&
+              Number.isFinite(rawUsage.candidatesTokenCount)
+                ? rawUsage.candidatesTokenCount
+                : null,
+            totalTokens:
+              typeof rawUsage.totalTokenCount === "number" &&
+              Number.isFinite(rawUsage.totalTokenCount)
+                ? rawUsage.totalTokenCount
+                : null,
+          }
+        : null;
+
+    return {
+      text,
+      model,
+      usageMetadata,
+    };
+  }
+
   return {
     embedDocuments,
     embedQuery,
     countTokens,
     generateGroundedAnswer,
+    generateStructuredJson,
     embeddingModel,
     embeddingDimensions,
     llmModel,

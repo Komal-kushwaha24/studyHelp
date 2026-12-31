@@ -4,6 +4,7 @@ import {
   createStudySession,
   deleteStudySession,
   detachDocumentFromStudySession,
+  getDashboardStats,
   getStudySession,
   listStudySessions,
   updateStudySession,
@@ -24,6 +25,9 @@ const router = Router();
 router.use(authenticate);
 
 router.get("/", listStudySessions);
+
+// Mount /stats before /:id so Express never treats "stats" as a session UUID.
+router.get("/stats", getDashboardStats);
 
 router.post(
   "/",
